@@ -16,6 +16,7 @@
 #include "Elliptic/Systems/SelfForce/Scalar/Actions/InitializeEffectiveSource.hpp"
 #include "Elliptic/Systems/SelfForce/Scalar/AmrCriteria/RefineAtPuncture.hpp"
 #include "Elliptic/Systems/SelfForce/Scalar/AnalyticData/CircularOrbit.hpp"
+#include "Elliptic/Systems/SelfForce/Scalar/BoundaryConditions/EquatorialSymmetry.hpp"
 #include "Elliptic/Systems/SelfForce/Scalar/BoundaryConditions/None.hpp"
 #include "Elliptic/Systems/SelfForce/Scalar/BoundaryConditions/Sommerfeld.hpp"
 #include "Elliptic/Systems/SelfForce/Scalar/Events/ObserveSelfForce.hpp"
@@ -93,8 +94,10 @@ struct Metavariables {
                    tmpl::list<ScalarSelfForce::AnalyticData::CircularOrbit>>,
         tmpl::pair<elliptic::analytic_data::AnalyticSolution, tmpl::list<>>,
         tmpl::pair<elliptic::BoundaryConditions::BoundaryCondition<volume_dim>,
-                   tmpl::list<ScalarSelfForce::BoundaryConditions::None,
-                              ScalarSelfForce::BoundaryConditions::Sommerfeld>>,
+                   tmpl::list<
+                       ScalarSelfForce::BoundaryConditions::None,
+                       ScalarSelfForce::BoundaryConditions::Sommerfeld,
+                       ScalarSelfForce::BoundaryConditions::EquatorialSymmetry>>,
         tmpl::pair<
             ::amr::Criterion,
             tmpl::push_back<::amr::Criteria::standard_criteria<
