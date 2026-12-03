@@ -9,10 +9,12 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <variant>
 #include <vector>
 
 #include "Domain/BoundaryConditions/BoundaryCondition.hpp"
 #include "Domain/BoundaryConditions/GetBoundaryConditionsBase.hpp"
+#include "Domain/CoordinateMaps/Distribution.hpp"
 #include "Domain/Creators/DomainCreator.hpp"
 #include "Domain/Domain.hpp"
 #include "Domain/Structure/DirectionMap.hpp"
@@ -58,17 +60,28 @@ namespace domain::creators {
  * - 2 `WedgeUpperY`: full +y wedge (45 to 135 degrees). Corners {3, 7, 2, 6}.
  * - 3 `WedgeLowerX`: -x wedge, lower logical half only (135 to 180 degrees).
  *   Corners {2, 6, 0, 4}.
+ * - 4-6 `PolarUpperX`, `PolarUpperY`, `PolarLowerX`: the polar layer, same
+ *   angular split and orientations as blocks 1-3, between the circles
+ *   $R_\mathrm{out}$ and $R_\mathrm{polar}$ (vertices 8-11, same order as 4-7).
  *
  * In every wedge $\xi$ is radial (outward) and $\eta$ runs counterclockwise,
- * as in `Disk`. The wedges have a flat inner face (matching the core) and a
- * circular outer face of radius $R_\mathrm{out}$.
+ * as in `Disk`. Blocks 1-3 (the thin layer) have a flat inner face (matching
+ * the core) and a circular outer face of radius $R_\mathrm{out}$; their radial
+ * distribution is always linear. Blocks 4-6 (the polar layer) are circular on
+ * both faces and use `PolarRadialDistribution`.
+ *
+ * Block groups: "Wedges" (thin layer) and "PolarLayer". The core is a single
+ * block, addressed by its block name "Core" (a group with the same name as a
+ * block is not allowed).
  *
  * External boundaries: the faces on $Y = 0$ get `EquatorBoundaryCondition`
- * (core lower $\eta$, `WedgeUpperX` lower $\eta$, `WedgeLowerX` upper $\eta$);
- * the outer circle (upper $\xi$ of the wedges) gets `OuterBoundaryCondition`.
+ * (lower $\eta$ of blocks 0, 1, 4; upper $\eta$ of blocks 3, 6); the outer
+ * circle (upper $\xi$ of blocks 4-6) gets `OuterBoundaryCondition`.
  *
  * \note Equiangular maps are not supported: the core is affine, and only the
- * non-equiangular wedge matches an affine core on the half-wedge faces.
+ * non-equiangular wedge matches an affine core on the half-wedge faces. The
+ * polar layer must then also be non-equiangular so that both sides of the
+ * $R_\mathrm{out}$ circle share the same angular parameterization.
  */
 class HalfDisk : public DomainCreator<2> {
  private:
@@ -91,7 +104,23 @@ class HalfDisk : public DomainCreator<2> {
   struct OuterRadius {
     using type = double;
     static constexpr Options::String help = {
-        "Radius of the outer circle, in comoving coordinates."};
+        "Radius of the circle between the thin (square-to-circle) layer and "
+        "the polar layer, in comoving coordinates."};
+  };
+
+  struct PolarOuterRadius {
+    using type = double;
+    static constexpr Options::String help = {
+        "Outer radius of the polar (circle-to-circle) layer, in comoving "
+        "coordinates. This is the outer boundary of the half-disk."};
+  };
+
+  struct PolarRadialDistribution {
+    using type = CoordinateMaps::Distribution;
+    static constexpr Options::String help = {
+        "Radial distribution of grid points in the polar layer: Linear, "
+        "Logarithmic or Inverse. (The thin layer is always Linear because it "
+        "changes sphericity.)"};
   };
 
   struct Center {
@@ -108,15 +137,25 @@ class HalfDisk : public DomainCreator<2> {
   };
 
   struct InitialRefinement {
-    using type = std::array<size_t, 2>;
+    using type =
+        std::variant<size_t, std::array<size_t, 2>,
+                     std::vector<std::array<size_t, 2>>,
+                     std::unordered_map<std::string, std::array<size_t, 2>>>;
     static constexpr Options::String help = {
-        "Initial refinement level in [xi, eta], applied to every block."};
+        "Initial refinement level in [xi, eta]. Specify one of: a single "
+        "number, a pair used for every block, a pair for every block, or a "
+        "map from block names or block groups to pairs."};
   };
 
   struct InitialGridPoints {
-    using type = std::array<size_t, 2>;
+    using type =
+        std::variant<size_t, std::array<size_t, 2>,
+                     std::vector<std::array<size_t, 2>>,
+                     std::unordered_map<std::string, std::array<size_t, 2>>>;
     static constexpr Options::String help = {
-        "Initial number of grid points in [xi, eta], applied to every block."};
+        "Initial number of grid points in [xi, eta]. Specify one of: a single "
+        "number, a pair used for every block, a pair for every block, or a "
+        "map from block names or block groups to pairs."};
   };
 
   template <typename BoundaryConditionsBase>
@@ -131,12 +170,15 @@ class HalfDisk : public DomainCreator<2> {
   struct OuterBoundaryCondition {
     static std::string name() { return "OuterBoundaryCondition"; }
     static constexpr Options::String help =
-        "The boundary condition to impose on the outer circle.";
+        "The boundary condition to impose on the outer circle "
+        "(PolarOuterRadius).";
     using type = std::unique_ptr<BoundaryConditionsBase>;
   };
 
-  using basic_options = tmpl::list<InnerRadius, OuterRadius, Center, Scale,
-                                   InitialRefinement, InitialGridPoints>;
+  using basic_options =
+      tmpl::list<InnerRadius, OuterRadius, PolarOuterRadius, Center, Scale,
+                 PolarRadialDistribution, InitialRefinement,
+                 InitialGridPoints>;
 
   template <typename Metavariables>
   using options = tmpl::conditional_t<
@@ -153,16 +195,20 @@ class HalfDisk : public DomainCreator<2> {
       basic_options>;
 
   static constexpr Options::String help{
-      "Creates a 2D half-disk (Y >= 0) with four Blocks: a half-square core "
-      "and three wedges (two half wedges and one full wedge) whose inner "
-      "faces are flat and outer faces are circular. The disk is built in "
-      "comoving coordinates and placed by x = Center + s_x X, y = s_y Y."};
+      "Creates a 2D half-disk (Y >= 0) with seven Blocks: a half-square core, "
+      "a thin layer of three wedges (two half wedges and one full wedge) "
+      "whose inner faces are flat and outer faces are circular, and a polar "
+      "layer of three circle-to-circle wedges. The disk is built in comoving "
+      "coordinates and placed by x = Center + s_x X, y = s_y Y."};
 
   HalfDisk(typename InnerRadius::type inner_radius,
            typename OuterRadius::type outer_radius,
+           typename PolarOuterRadius::type polar_outer_radius,
            typename Center::type center, typename Scale::type scale,
-           typename InitialRefinement::type initial_refinement,
-           typename InitialGridPoints::type initial_number_of_grid_points,
+           typename PolarRadialDistribution::type polar_radial_distribution,
+           const typename InitialRefinement::type& initial_refinement,
+           const typename InitialGridPoints::type&
+               initial_number_of_grid_points,
            std::unique_ptr<domain::BoundaryConditions::BoundaryCondition>
                equator_boundary_condition = nullptr,
            std::unique_ptr<domain::BoundaryConditions::BoundaryCondition>
@@ -194,14 +240,17 @@ class HalfDisk : public DomainCreator<2> {
   }
 
  private:
-  static constexpr size_t number_of_blocks = 4;
+  static constexpr size_t number_of_blocks = 7;
 
   typename InnerRadius::type inner_radius_{};
   typename OuterRadius::type outer_radius_{};
+  typename PolarOuterRadius::type polar_outer_radius_{};
   typename Center::type center_{};
   typename Scale::type scale_{};
-  typename InitialRefinement::type initial_refinement_{};
-  typename InitialGridPoints::type initial_number_of_grid_points_{};
+  typename PolarRadialDistribution::type polar_radial_distribution_{};
+  // Expanded over all blocks in the constructor
+  std::vector<std::array<size_t, 2>> initial_refinement_{};
+  std::vector<std::array<size_t, 2>> initial_number_of_grid_points_{};
   std::unique_ptr<domain::BoundaryConditions::BoundaryCondition>
       equator_boundary_condition_;
   std::unique_ptr<domain::BoundaryConditions::BoundaryCondition>
