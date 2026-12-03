@@ -39,8 +39,9 @@ class CoordinateMap;
 
 namespace domain::creators {
 /*!
- * \brief Create a 2D half-disk (upper half plane) from a half-square core
- * surrounded by three wedges.
+ * \brief Create a 2D half-box (upper half plane) from a half-square core
+ * surrounded by three layers of wedges: square to circle, circle to circle,
+ * and circle to square.
  *
  * Blocks are built in "comoving" coordinates $(X, Y)$ with $Y \geq 0$ and then
  * placed in the inertial frame by the affine map
@@ -63,25 +64,32 @@ namespace domain::creators {
  * - 4-6 `PolarUpperX`, `PolarUpperY`, `PolarLowerX`: the polar layer, same
  *   angular split and orientations as blocks 1-3, between the circles
  *   $R_\mathrm{out}$ and $R_\mathrm{polar}$ (vertices 8-11, same order as 4-7).
+ * - 7-9 `BoxUpperX`, `BoxUpperY`, `BoxLowerX`: the box layer, same angular
+ *   split and orientations, from the $R_\mathrm{polar}$ circle to the box
+ *   $X = \pm L$, $Y = L$ with $L$ = `BoxHalfLength` (vertices 12-15 at
+ *   $(-L, 0), (L, 0), (-L, L), (L, L)$).
  *
  * In every wedge $\xi$ is radial (outward) and $\eta$ runs counterclockwise,
  * as in `Disk`. Blocks 1-3 (the thin layer) have a flat inner face (matching
  * the core) and a circular outer face of radius $R_\mathrm{out}$; their radial
  * distribution is always linear. Blocks 4-6 (the polar layer) are circular on
- * both faces and use `PolarRadialDistribution`.
+ * both faces and use `PolarRadialDistribution`. Blocks 7-9 (the box layer)
+ * have a circular inner face and a flat outer face through the box corners
+ * (radius $\sqrt{2} L$); their radial distribution is always linear.
  *
- * Block groups: "Wedges" (thin layer) and "PolarLayer". The core is a single
- * block, addressed by its block name "Core" (a group with the same name as a
- * block is not allowed).
+ * Block groups: "Wedges" (thin layer), "PolarLayer" and "BoxLayer". The core
+ * is a single block, addressed by its block name "Core" (a group with the
+ * same name as a block is not allowed).
  *
  * External boundaries: the faces on $Y = 0$ get `EquatorBoundaryCondition`
- * (lower $\eta$ of blocks 0, 1, 4; upper $\eta$ of blocks 3, 6); the outer
- * circle (upper $\xi$ of blocks 4-6) gets `OuterBoundaryCondition`.
+ * (lower $\eta$ of blocks 0, 1, 4, 7; upper $\eta$ of blocks 3, 6, 9); the
+ * outer box (upper $\xi$ of blocks 7-9) gets `OuterBoundaryCondition`.
  *
  * \note Equiangular maps are not supported: the core is affine, and only the
- * non-equiangular wedge matches an affine core on the half-wedge faces. The
- * polar layer must then also be non-equiangular so that both sides of the
- * $R_\mathrm{out}$ circle share the same angular parameterization.
+ * non-equiangular wedge matches an affine core on the half-wedge faces. All
+ * other layers must then also be non-equiangular so that neighboring layers
+ * share the same angular parameterization on their common circle. This also
+ * makes the outer box faces affine in $\eta$, so they can match affine blocks.
  */
 class HalfDisk : public DomainCreator<2> {
  private:
@@ -112,7 +120,15 @@ class HalfDisk : public DomainCreator<2> {
     using type = double;
     static constexpr Options::String help = {
         "Outer radius of the polar (circle-to-circle) layer, in comoving "
-        "coordinates. This is the outer boundary of the half-disk."};
+        "coordinates."};
+  };
+
+  struct BoxHalfLength {
+    using type = double;
+    static constexpr Options::String help = {
+        "Half-length L of the outer box in comoving coordinates: the box layer "
+        "maps the PolarOuterRadius circle to the lines X = +-L and Y = L. "
+        "This is the outer boundary of the half-disk."};
   };
 
   struct PolarRadialDistribution {
@@ -170,13 +186,14 @@ class HalfDisk : public DomainCreator<2> {
   struct OuterBoundaryCondition {
     static std::string name() { return "OuterBoundaryCondition"; }
     static constexpr Options::String help =
-        "The boundary condition to impose on the outer circle "
-        "(PolarOuterRadius).";
+        "The boundary condition to impose on the outer box "
+        "(X = +-BoxHalfLength, Y = BoxHalfLength).";
     using type = std::unique_ptr<BoundaryConditionsBase>;
   };
 
   using basic_options =
-      tmpl::list<InnerRadius, OuterRadius, PolarOuterRadius, Center, Scale,
+      tmpl::list<InnerRadius, OuterRadius, PolarOuterRadius, BoxHalfLength,
+                 Center, Scale,
                  PolarRadialDistribution, InitialRefinement,
                  InitialGridPoints>;
 
@@ -195,15 +212,18 @@ class HalfDisk : public DomainCreator<2> {
       basic_options>;
 
   static constexpr Options::String help{
-      "Creates a 2D half-disk (Y >= 0) with seven Blocks: a half-square core, "
+      "Creates a 2D half-disk (Y >= 0) with ten Blocks: a half-square core, "
       "a thin layer of three wedges (two half wedges and one full wedge) "
-      "whose inner faces are flat and outer faces are circular, and a polar "
-      "layer of three circle-to-circle wedges. The disk is built in comoving "
-      "coordinates and placed by x = Center + s_x X, y = s_y Y."};
+      "whose inner faces are flat and outer faces are circular, a polar "
+      "layer of three circle-to-circle wedges, and a box layer of three "
+      "circle-to-square wedges whose outer faces form the box X = +-L, Y = L. "
+      "The domain is built in comoving coordinates and placed by "
+      "x = Center + s_x X, y = s_y Y."};
 
   HalfDisk(typename InnerRadius::type inner_radius,
            typename OuterRadius::type outer_radius,
            typename PolarOuterRadius::type polar_outer_radius,
+           typename BoxHalfLength::type box_half_length,
            typename Center::type center, typename Scale::type scale,
            typename PolarRadialDistribution::type polar_radial_distribution,
            const typename InitialRefinement::type& initial_refinement,
@@ -240,11 +260,12 @@ class HalfDisk : public DomainCreator<2> {
   }
 
  private:
-  static constexpr size_t number_of_blocks = 7;
+  static constexpr size_t number_of_blocks = 10;
 
   typename InnerRadius::type inner_radius_{};
   typename OuterRadius::type outer_radius_{};
   typename PolarOuterRadius::type polar_outer_radius_{};
+  typename BoxHalfLength::type box_half_length_{};
   typename Center::type center_{};
   typename Scale::type scale_{};
   typename PolarRadialDistribution::type polar_radial_distribution_{};
