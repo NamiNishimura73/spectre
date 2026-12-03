@@ -1,0 +1,213 @@
+// Distributed under the MIT License.
+// See LICENSE.txt for details.
+
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include "Domain/BoundaryConditions/BoundaryCondition.hpp"
+#include "Domain/BoundaryConditions/GetBoundaryConditionsBase.hpp"
+#include "Domain/Creators/DomainCreator.hpp"
+#include "Domain/Domain.hpp"
+#include "Domain/Structure/DirectionMap.hpp"
+#include "Options/Context.hpp"
+#include "Options/String.hpp"
+#include "Utilities/TMPL.hpp"
+
+/// \cond
+namespace domain {
+namespace CoordinateMaps {
+class Affine;
+template <typename Map1, typename Map2>
+class ProductOf2Maps;
+template <size_t Dim>
+class Wedge;
+}  // namespace CoordinateMaps
+
+template <typename SourceFrame, typename TargetFrame, typename... Maps>
+class CoordinateMap;
+}  // namespace domain
+/// \endcond
+
+namespace domain::creators {
+/*!
+ * \brief Create a 2D half-disk (upper half plane) from a half-square core
+ * surrounded by three wedges.
+ *
+ * Blocks are built in "comoving" coordinates $(X, Y)$ with $Y \geq 0$ and then
+ * placed in the inertial frame by the affine map
+ * \f{align*}
+ *   x = c + s_x X, \qquad y = s_y Y,
+ * \f}
+ * where $c$ is `Center` and $(s_x, s_y)$ is `Scale`. For the self-force
+ * problem $x = r$, $y = \cos\theta$, $c = r_0$ and the particle sits at
+ * $(X, Y) = (0, 0)$, the midpoint of the core's bottom edge.
+ *
+ * Blocks (corners in logical order $\xi^-\eta^-, \xi^+\eta^-, \xi^-\eta^+,
+ * \xi^+\eta^+$; vertices 0-3 are the core corners, 4-7 lie on the circle):
+ * - 0 `Core`: half-square $X \in [-a, a]$, $Y \in [0, a]$,
+ *   $a = R_\mathrm{in}/\sqrt{2}$. Corners {0, 1, 2, 3}.
+ * - 1 `WedgeUpperX`: +x wedge, upper half only (angles 0 to 45 degrees).
+ *   Corners {1, 5, 3, 7}.
+ * - 2 `WedgeUpperY`: full +y wedge (45 to 135 degrees). Corners {3, 7, 2, 6}.
+ * - 3 `WedgeLowerX`: -x wedge, lower logical half only (135 to 180 degrees).
+ *   Corners {2, 6, 0, 4}.
+ *
+ * In every wedge $\xi$ is radial (outward) and $\eta$ runs counterclockwise,
+ * as in `Disk`. The wedges have a flat inner face (matching the core) and a
+ * circular outer face of radius $R_\mathrm{out}$.
+ *
+ * External boundaries: the faces on $Y = 0$ get `EquatorBoundaryCondition`
+ * (core lower $\eta$, `WedgeUpperX` lower $\eta$, `WedgeLowerX` upper $\eta$);
+ * the outer circle (upper $\xi$ of the wedges) gets `OuterBoundaryCondition`.
+ *
+ * \note Equiangular maps are not supported: the core is affine, and only the
+ * non-equiangular wedge matches an affine core on the half-wedge faces.
+ */
+class HalfDisk : public DomainCreator<2> {
+ private:
+  using Affine = CoordinateMaps::Affine;
+  using Affine2D = CoordinateMaps::ProductOf2Maps<Affine, Affine>;
+
+ public:
+  using maps_list = tmpl::list<
+      domain::CoordinateMap<Frame::BlockLogical, Frame::Inertial, Affine2D>,
+      domain::CoordinateMap<Frame::BlockLogical, Frame::Inertial,
+                            CoordinateMaps::Wedge<2>, Affine2D>>;
+
+  struct InnerRadius {
+    using type = double;
+    static constexpr Options::String help = {
+        "Radius of the circle through the corners of the (full) core square, "
+        "in comoving coordinates. The core half-side is InnerRadius/sqrt(2)."};
+  };
+
+  struct OuterRadius {
+    using type = double;
+    static constexpr Options::String help = {
+        "Radius of the outer circle, in comoving coordinates."};
+  };
+
+  struct Center {
+    using type = double;
+    static constexpr Options::String help = {
+        "Inertial x-coordinate of the disk center (e.g. the orbital radius)."};
+  };
+
+  struct Scale {
+    using type = std::array<double, 2>;
+    static constexpr Options::String help = {
+        "Scale factors [s_x, s_y] from comoving to inertial coordinates: "
+        "x = Center + s_x X, y = s_y Y."};
+  };
+
+  struct InitialRefinement {
+    using type = std::array<size_t, 2>;
+    static constexpr Options::String help = {
+        "Initial refinement level in [xi, eta], applied to every block."};
+  };
+
+  struct InitialGridPoints {
+    using type = std::array<size_t, 2>;
+    static constexpr Options::String help = {
+        "Initial number of grid points in [xi, eta], applied to every block."};
+  };
+
+  template <typename BoundaryConditionsBase>
+  struct EquatorBoundaryCondition {
+    static std::string name() { return "EquatorBoundaryCondition"; }
+    static constexpr Options::String help =
+        "The boundary condition to impose on the Y = 0 (equator) faces.";
+    using type = std::unique_ptr<BoundaryConditionsBase>;
+  };
+
+  template <typename BoundaryConditionsBase>
+  struct OuterBoundaryCondition {
+    static std::string name() { return "OuterBoundaryCondition"; }
+    static constexpr Options::String help =
+        "The boundary condition to impose on the outer circle.";
+    using type = std::unique_ptr<BoundaryConditionsBase>;
+  };
+
+  using basic_options = tmpl::list<InnerRadius, OuterRadius, Center, Scale,
+                                   InitialRefinement, InitialGridPoints>;
+
+  template <typename Metavariables>
+  using options = tmpl::conditional_t<
+      domain::BoundaryConditions::has_boundary_conditions_base_v<
+          typename Metavariables::system>,
+      tmpl::push_back<
+          basic_options,
+          EquatorBoundaryCondition<
+              domain::BoundaryConditions::get_boundary_conditions_base<
+                  typename Metavariables::system>>,
+          OuterBoundaryCondition<
+              domain::BoundaryConditions::get_boundary_conditions_base<
+                  typename Metavariables::system>>>,
+      basic_options>;
+
+  static constexpr Options::String help{
+      "Creates a 2D half-disk (Y >= 0) with four Blocks: a half-square core "
+      "and three wedges (two half wedges and one full wedge) whose inner "
+      "faces are flat and outer faces are circular. The disk is built in "
+      "comoving coordinates and placed by x = Center + s_x X, y = s_y Y."};
+
+  HalfDisk(typename InnerRadius::type inner_radius,
+           typename OuterRadius::type outer_radius,
+           typename Center::type center, typename Scale::type scale,
+           typename InitialRefinement::type initial_refinement,
+           typename InitialGridPoints::type initial_number_of_grid_points,
+           std::unique_ptr<domain::BoundaryConditions::BoundaryCondition>
+               equator_boundary_condition = nullptr,
+           std::unique_ptr<domain::BoundaryConditions::BoundaryCondition>
+               outer_boundary_condition = nullptr,
+           const Options::Context& context = {});
+
+  HalfDisk() = default;
+  HalfDisk(const HalfDisk&) = delete;
+  HalfDisk(HalfDisk&&) = default;
+  HalfDisk& operator=(const HalfDisk&) = delete;
+  HalfDisk& operator=(HalfDisk&&) = default;
+  ~HalfDisk() override = default;
+
+  Domain<2> create_domain() const override;
+
+  std::vector<DirectionMap<
+      2, std::unique_ptr<domain::BoundaryConditions::BoundaryCondition>>>
+  external_boundary_conditions() const override;
+
+  std::vector<std::array<size_t, 2>> initial_extents() const override;
+
+  std::vector<std::array<size_t, 2>> initial_refinement_levels() const override;
+
+  std::vector<std::string> block_names() const override { return block_names_; }
+
+  std::unordered_map<std::string, std::unordered_set<std::string>>
+  block_groups() const override {
+    return block_groups_;
+  }
+
+ private:
+  static constexpr size_t number_of_blocks = 4;
+
+  typename InnerRadius::type inner_radius_{};
+  typename OuterRadius::type outer_radius_{};
+  typename Center::type center_{};
+  typename Scale::type scale_{};
+  typename InitialRefinement::type initial_refinement_{};
+  typename InitialGridPoints::type initial_number_of_grid_points_{};
+  std::unique_ptr<domain::BoundaryConditions::BoundaryCondition>
+      equator_boundary_condition_;
+  std::unique_ptr<domain::BoundaryConditions::BoundaryCondition>
+      outer_boundary_condition_;
+  std::vector<std::string> block_names_;
+  std::unordered_map<std::string, std::unordered_set<std::string>>
+      block_groups_;
+};
+}  // namespace domain::creators
