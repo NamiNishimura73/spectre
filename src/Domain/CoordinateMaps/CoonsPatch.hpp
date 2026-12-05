@@ -78,6 +78,11 @@ class CoonsPatch {
    *   this is the outer face of a non-equiangular `Wedge<2>` with outer
    *   sphericity 1, e.g. `a = {-1, 0}`, `b = {-1, 1}` for the upper half of
    *   the \f$-x\f$ wedge.
+   * - `circular_arc(center, radius, phi0, phi1)`: the arc of radius \f$R\f$
+   *   around `center` with the angle linear in \f$s\f$,
+   *   \f$\vec{P}(s) = \vec{c} + R(\cos\varphi, \sin\varphi)\f$ with
+   *   \f$\varphi = \varphi_0 + s(\varphi_1 - \varphi_0)\f$. This is the
+   *   outer face of a `PolarSector`, so a Coons patch can be attached to it.
    * - `tanh_curve(x0, y0, y1, amplitude, length_scale)`: a curve that runs
    *   from \f$y_0\f$ to \f$y_1\f$ with
    *   \f$y(s) = y_0 + s(y_1 - y_0)\f$ and
@@ -87,7 +92,7 @@ class CoonsPatch {
    */
   class Edge {
    public:
-    enum class Type { Segment, ProjectedArc, TanhCurve };
+    enum class Type { Segment, ProjectedArc, TanhCurve, CircularArc };
 
     Edge() = default;
 
@@ -98,6 +103,8 @@ class CoonsPatch {
                               const std::array<double, 2>& b);
     static Edge tanh_curve(double x0, double y0, double y1, double amplitude,
                            double length_scale);
+    static Edge circular_arc(const std::array<double, 2>& center, double radius,
+                             double phi0, double phi1);
 
     /// The point \f$\vec{P}(s)\f$
     template <typename T>
@@ -119,9 +126,12 @@ class CoonsPatch {
     // Segment and ProjectedArc: endpoints a and b
     std::array<double, 2> a_{};
     std::array<double, 2> b_{};
-    // ProjectedArc: center and radius
+    // ProjectedArc and CircularArc: center and radius
     std::array<double, 2> center_{};
     double radius_{};
+    // CircularArc: start and end angles
+    double phi0_{};
+    double phi1_{};
     // TanhCurve
     double x0_{};
     double y0_{};

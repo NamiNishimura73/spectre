@@ -83,6 +83,24 @@ CoonsPatch::Edge CoonsPatch::Edge::tanh_curve(const double x0, const double y0,
   return edge;
 }
 
+CoonsPatch::Edge CoonsPatch::Edge::circular_arc(
+    const std::array<double, 2>& center, const double radius,
+    const double phi0, const double phi1) {
+  if (radius <= 0.0) {
+    ERROR("The radius of a circular arc must be positive, but is " << radius);
+  }
+  if (phi1 == phi0) {
+    ERROR("A circular arc must have phi1 != phi0.");
+  }
+  Edge edge{};
+  edge.type_ = Type::CircularArc;
+  edge.center_ = center;
+  edge.radius_ = radius;
+  edge.phi0_ = phi0;
+  edge.phi1_ = phi1;
+  return edge;
+}
+
 template <typename T>
 std::array<T, 2> CoonsPatch::Edge::operator()(const T& s) const {
   switch (type_) {
@@ -98,6 +116,11 @@ std::array<T, 2> CoonsPatch::Edge::operator()(const T& s) const {
     case Type::TanhCurve: {
       const T y = y0_ + s * (y1_ - y0_);
       return {{x0_ + amplitude_ * tanh((y - y0_) / length_scale_), y}};
+    }
+    case Type::CircularArc: {
+      const T phi = phi0_ + s * (phi1_ - phi0_);
+      return {{center_[0] + radius_ * cos(phi),
+               center_[1] + radius_ * sin(phi)}};
     }
     default:
       ERROR("Unknown CoonsPatch::Edge type");
@@ -129,6 +152,11 @@ std::array<T, 2> CoonsPatch::Edge::deriv(const T& s) const {
       return {{amplitude_ * (1.0 - square(tanh_arg)) * dy_ds / length_scale_,
                make_with_value<T>(s, dy_ds)}};
     }
+    case Type::CircularArc: {
+      const double dphi_ds = phi1_ - phi0_;
+      const T phi = phi0_ + s * dphi_ds;
+      return {{-radius_ * dphi_ds * sin(phi), radius_ * dphi_ds * cos(phi)}};
+    }
     default:
       ERROR("Unknown CoonsPatch::Edge type");
   }
@@ -150,6 +178,8 @@ void CoonsPatch::Edge::pup(PUP::er& p) {
   p | y1_;
   p | amplitude_;
   p | length_scale_;
+  p | phi0_;
+  p | phi1_;
 }
 
 bool operator==(const CoonsPatch::Edge& lhs, const CoonsPatch::Edge& rhs) {
@@ -157,7 +187,8 @@ bool operator==(const CoonsPatch::Edge& lhs, const CoonsPatch::Edge& rhs) {
          lhs.center_ == rhs.center_ and lhs.radius_ == rhs.radius_ and
          lhs.x0_ == rhs.x0_ and lhs.y0_ == rhs.y0_ and lhs.y1_ == rhs.y1_ and
          lhs.amplitude_ == rhs.amplitude_ and
-         lhs.length_scale_ == rhs.length_scale_;
+         lhs.length_scale_ == rhs.length_scale_ and lhs.phi0_ == rhs.phi0_ and
+         lhs.phi1_ == rhs.phi1_;
 }
 
 bool operator!=(const CoonsPatch::Edge& lhs, const CoonsPatch::Edge& rhs) {

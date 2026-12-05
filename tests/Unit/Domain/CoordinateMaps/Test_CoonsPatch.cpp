@@ -115,13 +115,25 @@ void test_projected_arc_matches_wedge() {
   }
 }
 
+// The circular arc is linear in the angle
+void test_circular_arc() {
+  INFO("Circular arc");
+  const auto arc = Edge::circular_arc({{1.0, 2.0}}, 3.0, 0.25 * M_PI, M_PI);
+  for (const double s : {0.0, 0.2, 0.5, 1.0}) {
+    const double phi = 0.25 * M_PI + s * 0.75 * M_PI;
+    CHECK_ITERABLE_APPROX(arc(s), (std::array{1.0 + 3.0 * cos(phi),
+                                              2.0 + 3.0 * sin(phi)}));
+  }
+}
+
 // Edge derivatives against finite differences
 void test_edge_derivatives() {
   INFO("Edge derivatives");
-  const std::array<Edge, 3> edges{
+  const std::array<Edge, 4> edges{
       {Edge::segment({{0.1, -0.2}}, {{1.3, 0.7}}),
        Edge::projected_arc({{0.5, 0.0}}, 2.0, {{-1.0, 0.0}}, {{-1.0, 1.0}}),
-       Edge::tanh_curve(-4.0, 0.0, 10.0, -0.6, 1.0)}};
+       Edge::tanh_curve(-4.0, 0.0, 10.0, -0.6, 1.0),
+       Edge::circular_arc({{0.3, -0.1}}, 1.5, 0.25 * M_PI, 0.75 * M_PI)}};
   const double h = 1.e-6;
   for (const auto& edge : edges) {
     for (const double s : {0.0, 0.1, 0.5, 0.93, 1.0}) {
@@ -208,6 +220,10 @@ void test_errors() {
       Catch::Matchers::ContainsSubstring("must be positive"));
   CHECK_THROWS_WITH(Edge::tanh_curve(0.0, 0.0, 1.0, 1.0, 0.0),
                     Catch::Matchers::ContainsSubstring("must be positive"));
+  CHECK_THROWS_WITH(Edge::circular_arc({{0.0, 0.0}}, 0.0, 0.0, 1.0),
+                    Catch::Matchers::ContainsSubstring("must be positive"));
+  CHECK_THROWS_WITH(Edge::circular_arc({{0.0, 0.0}}, 1.0, 1.0, 1.0),
+                    Catch::Matchers::ContainsSubstring("phi1 != phi0"));
 }
 }  // namespace
 
@@ -215,6 +231,7 @@ SPECTRE_TEST_CASE("Unit.Domain.CoordinateMaps.CoonsPatch", "[Domain][Unit]") {
   test_rectangle();
   test_quadrilateral();
   test_projected_arc_matches_wedge();
+  test_circular_arc();
   test_edge_derivatives();
   test_d1_column();
   test_errors();
