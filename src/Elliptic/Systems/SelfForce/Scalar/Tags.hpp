@@ -3,11 +3,21 @@
 
 #pragma once
 
+#include <algorithm>
+#include <cstddef>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
 #include "DataStructures/DataBox/Tag.hpp"
 #include "DataStructures/Tensor/TypeAliases.hpp"
 #include "Domain/Creators/DomainCreator.hpp"
 #include "Domain/Creators/OptionTags.hpp"
 #include "Domain/Structure/BlockGroups.hpp"
+#include "Options/Auto.hpp"
+#include "Options/String.hpp"
+#include "Utilities/ErrorHandling/Error.hpp"
 
 /// \cond
 class ComplexDataVector;
@@ -36,6 +46,16 @@ struct NullSlicingBlocks {
   using type = std::vector<std::string>;
   static constexpr Options::String help =
       "The blocks in which to use null slicing (vtu-slicing).";
+};
+
+struct WorldtubeBlocks {
+  using group = OptionGroup;
+  using type = Options::Auto<std::vector<std::string>>;
+  static constexpr Options::String help =
+      "The blocks (or block groups) that form the worldtube, i.e. in which "
+      "we solve for the regular field. The worldtube jump is imposed on the "
+      "faces between these blocks and the rest of the domain. 'Auto': only "
+      "the block that contains the puncture.";
 };
 
 }  // namespace OptionTags
@@ -163,6 +183,48 @@ struct NullSlicingBlocks : db::SimpleTag {
     return domain::block_ids_from_names(null_slicing_blocks,
                                         domain_creator->block_names(),
                                         domain_creator->block_groups());
+  }
+};
+
+/*!
+ * \brief Blocks that form the worldtube, i.e. in which the field is
+ * regularized (see `FieldIsRegularized`).
+ *
+ * `std::nullopt` means 'Auto': only the block that contains the puncture.
+ * The worldtube must not overlap with the null-slicing blocks, because the
+ * regularized region must use t-slicing.
+ */
+template <size_t Dim>
+struct WorldtubeBlocks : db::SimpleTag {
+  using type = std::optional<std::vector<size_t>>;
+  using option_tags =
+      tmpl::list<OptionTags::WorldtubeBlocks, OptionTags::NullSlicingBlocks,
+                 domain::OptionTags::DomainCreator<Dim>>;
+  static constexpr bool pass_metavariables = false;
+  static type create_from_options(
+      const std::optional<std::vector<std::string>>& worldtube_blocks,
+      const std::vector<std::string>& null_slicing_blocks,
+      const std::unique_ptr<DomainCreator<Dim>>& domain_creator) {
+    if (not worldtube_blocks.has_value()) {
+      return std::nullopt;
+    }
+    const auto block_names = domain_creator->block_names();
+    const auto block_groups = domain_creator->block_groups();
+    auto worldtube_block_ids = domain::block_ids_from_names(
+        worldtube_blocks.value(), block_names, block_groups);
+    const auto null_slicing_block_ids = domain::block_ids_from_names(
+        null_slicing_blocks, block_names, block_groups);
+    for (const size_t block_id : worldtube_block_ids) {
+      if (std::find(null_slicing_block_ids.begin(),
+                    null_slicing_block_ids.end(),
+                    block_id) != null_slicing_block_ids.end()) {
+        ERROR_NO_TRACE("Block '" << block_names[block_id]
+                                 << "' is in both 'WorldtubeBlocks' and "
+                                    "'NullSlicingBlocks'. The worldtube must "
+                                    "use t-slicing.");
+      }
+    }
+    return worldtube_block_ids;
   }
 };
 

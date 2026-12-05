@@ -3,9 +3,11 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include "DataStructures/DataBox/DataBox.hpp"
 #include "DataStructures/DataBox/MetavariablesTag.hpp"
@@ -30,6 +32,7 @@
 #include "Parallel/AlgorithmExecution.hpp"
 #include "ParallelAlgorithms/Amr/Protocols/Projector.hpp"
 #include "Utilities/CallWithDynamicType.hpp"
+#include "Utilities/ErrorHandling/Error.hpp"
 #include "Utilities/MakeWithValue.hpp"
 #include "Utilities/TMPL.hpp"
 
@@ -48,7 +51,8 @@ namespace ScalarSelfForce::Actions {
  * 'elliptic::Actions::InitializeFixedSources' in the standard elliptic
  * initialization.
  *
- * \details The regularized region is chosen as the full block containing the
+ * \details The regularized region (the worldtube) is the set of blocks given by
+ * `Tags::WorldtubeBlocks`, or, if that is 'Auto', the full block containing the
  * puncture. In this region, the `Tags::FieldIsRegularized` is set to true and
  * the effective source and the singular field are set by the
  * ScalarSelfForce::AnalyticData::CircularOrbit class. Outside this region, the
@@ -74,7 +78,7 @@ struct InitializeEffectiveSource : tt::ConformsTo<::amr::protocols::Projector> {
  public:  // Iterable action
   using const_global_cache_tags =
       tmpl::list<elliptic::dg::Tags::Massive, BackgroundTag,
-                 Tags::NullSlicingBlocks<Dim>>;
+                 Tags::NullSlicingBlocks<Dim>, Tags::WorldtubeBlocks<Dim>>;
   using simple_tags =
       tmpl::list<fixed_sources_tag, singular_vars_tag,
                  ::Tags::Mortars<singular_vars_on_mortars_tag, Dim>,
@@ -102,7 +106,7 @@ struct InitializeEffectiveSource : tt::ConformsTo<::amr::protocols::Projector> {
       ::Tags::Mortars<domain::Tags::Coordinates<Dim, Frame::Inertial>, Dim>,
       BackgroundTag, elliptic::dg::Tags::Massive, domain::Tags::Mesh<Dim>,
       domain::Tags::DetInvJacobian<Frame::ElementLogical, Frame::Inertial>,
-      Parallel::Tags::Metavariables>;
+      Tags::WorldtubeBlocks<Dim>, Parallel::Tags::Metavariables>;
 
   template <typename Background, typename Metavariables, typename... AmrData>
   static void apply(
@@ -120,30 +124,50 @@ struct InitializeEffectiveSource : tt::ConformsTo<::amr::protocols::Projector> {
       const DirectionalIdMap<Dim, tnsr::I<DataVector, Dim>>&
           all_mortar_inertial_coords,
       const Background& background, const bool massive, const Mesh<Dim>& mesh,
-      const Scalar<DataVector>& det_inv_jacobian, const Metavariables& /*meta*/,
-      const AmrData&... /*amr_data*/) {
+      const Scalar<DataVector>& det_inv_jacobian,
+      const std::optional<std::vector<size_t>>& worldtube_blocks,
+      const Metavariables& /*meta*/, const AmrData&... /*amr_data*/) {
     const auto& circular_orbit =
         dynamic_cast<const ScalarSelfForce::AnalyticData::CircularOrbit&>(
             background);
 
-    // Determine the regularized region
+    // Determine the regularized region (the worldtube)
     const tnsr::I<double, Dim> puncture_pos =
         circular_orbit.puncture_position();
-    const auto puncture_in_element =
+    const auto puncture_in_block =
         [&puncture_pos, &domain](const ElementId<Dim>& element_id) -> bool {
-      // Regularize full block that contains the puncture
       const auto& block = domain.blocks()[element_id.block_id()];
       const auto block_logical_coords =
           block_logical_coordinates_single_point(puncture_pos, block);
       return block_logical_coords.has_value();
     };
-    *field_is_regularized = puncture_in_element(element.id());
+    const auto in_worldtube =
+        [&worldtube_blocks,
+         &puncture_in_block](const ElementId<Dim>& element_id) -> bool {
+      if (worldtube_blocks.has_value()) {
+        // Regularize all blocks listed in 'WorldtubeBlocks'
+        return std::find(worldtube_blocks->begin(), worldtube_blocks->end(),
+                         element_id.block_id()) != worldtube_blocks->end();
+      }
+      // 'Auto': regularize the full block that contains the puncture
+      return puncture_in_block(element_id);
+    };
+    *field_is_regularized = in_worldtube(element.id());
+    // The self-force is read off at the puncture assuming the regular field,
+    // so the block containing the puncture must be part of the worldtube.
+    if (worldtube_blocks.has_value() and not *field_is_regularized and
+        puncture_in_block(element.id())) {
+      ERROR_NO_TRACE("Block "
+                     << element.id().block_id()
+                     << " contains the puncture but is not in "
+                        "'WorldtubeBlocks'.");
+    }
     neighbors_field_is_regularized->clear();
     for (const auto& [direction, neighbors] : element.neighbors()) {
       for (const auto& neighbor_id : neighbors) {
         const dg::MortarId<Dim> mortar_id{direction, neighbor_id};
-        neighbors_field_is_regularized->emplace(
-            mortar_id, puncture_in_element(neighbor_id));
+        neighbors_field_is_regularized->emplace(mortar_id,
+                                                in_worldtube(neighbor_id));
       }
     }
 
