@@ -23,6 +23,7 @@ spectre_target_sources(
   ExpandOverBlocks.cpp
   FrustalCloak.cpp
   HalfDisk.cpp
+  HalfDiskBlend.cpp
   Hypertorus.cpp
   NonconformingSphericalShells.cpp
   Rectilinear.cpp
@@ -60,6 +61,7 @@ spectre_target_headers(
   Factory3D.hpp
   FrustalCloak.hpp
   HalfDisk.hpp
+  HalfDiskBlend.hpp
   Hypertorus.hpp
   NonconformingSphericalShells.hpp
   OptionTags.hpp

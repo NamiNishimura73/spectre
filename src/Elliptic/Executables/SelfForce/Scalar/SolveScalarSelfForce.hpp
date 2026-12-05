@@ -8,6 +8,7 @@
 #include "DataStructures/DataBox/PrefixHelpers.hpp"
 #include "Domain/Creators/AlignedLattice.hpp"
 #include "Domain/Creators/HalfDisk.hpp"
+#include "Domain/Creators/HalfDiskBlend.hpp"
 #include "Domain/RadiallyCompressedCoordinates.hpp"
 #include "Domain/Tags.hpp"
 #include "Elliptic/Actions/RunEventsAndTriggers.hpp"
@@ -89,7 +90,8 @@ struct Metavariables {
     using factory_classes = tmpl::map<
         tmpl::pair<DomainCreator<volume_dim>,
                    tmpl::list<domain::creators::AlignedLattice<2>,
-                              domain::creators::HalfDisk>>,
+                              domain::creators::HalfDisk,
+                              domain::creators::HalfDiskBlend>>,
         tmpl::pair<elliptic::analytic_data::Background,
                    tmpl::list<ScalarSelfForce::AnalyticData::CircularOrbit>>,
         tmpl::pair<elliptic::analytic_data::InitialGuess,

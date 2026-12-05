@@ -10,6 +10,7 @@
 #include "Domain/Creators/Disk.hpp"
 #include "Domain/Creators/Factory.hpp"
 #include "Domain/Creators/HalfDisk.hpp"
+#include "Domain/Creators/HalfDiskBlend.hpp"
 #include "Domain/Creators/Hypertorus.hpp"
 #include "Domain/Creators/Rectilinear.hpp"
 #include "Domain/Creators/RotatedRectangles.hpp"
@@ -21,6 +22,7 @@ struct domain_creators<2> {
   using type = tmpl::list<
       domain::creators::AlignedLattice<2>, domain::creators::AngularDisk,
       domain::creators::Disk, domain::creators::HalfDisk,
+      domain::creators::HalfDiskBlend,
       domain::creators::PeriodicRectangle,
       domain::creators::Rectangle, domain::creators::RotatedRectangles>;
 };
