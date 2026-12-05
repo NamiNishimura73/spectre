@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <utility>
@@ -14,13 +15,19 @@
 #include "DataStructures/DataBox/PrefixHelpers.hpp"
 #include "DataStructures/DataBox/Prefixes.hpp"
 #include "DataStructures/TaggedTuple.hpp"
+#include "DataStructures/Tags/TempTensor.hpp"
+#include "DataStructures/Tensor/EagerMath/Magnitude.hpp"
 #include "DataStructures/Variables.hpp"
 #include "DataStructures/VariablesTag.hpp"
 #include "Domain/BlockLogicalCoordinates.hpp"
 #include "Domain/Creators/Tags/Domain.hpp"
 #include "Domain/Domain.hpp"
+#include "Domain/Structure/Direction.hpp"
+#include "Domain/Structure/DirectionMap.hpp"
 #include "Domain/Structure/ElementId.hpp"
 #include "Domain/Tags.hpp"
+#include "Domain/Tags/FaceNormal.hpp"
+#include "Domain/Tags/Faces.hpp"
 #include "Elliptic/DiscontinuousGalerkin/Tags.hpp"
 #include "Elliptic/Systems/SelfForce/Scalar/AnalyticData/CircularOrbit.hpp"
 #include "Elliptic/Systems/SelfForce/Scalar/Equations.hpp"
@@ -29,6 +36,9 @@
 #include "NumericalAlgorithms/DiscontinuousGalerkin/MortarHelpers.hpp"
 #include "NumericalAlgorithms/DiscontinuousGalerkin/NormalDotFlux.hpp"
 #include "NumericalAlgorithms/DiscontinuousGalerkin/Tags.hpp"
+#include "NumericalAlgorithms/Spectral/Mesh.hpp"
+#include "NumericalAlgorithms/Spectral/Projection.hpp"
+#include "NumericalAlgorithms/Spectral/SegmentSize.hpp"
 #include "Parallel/AlgorithmExecution.hpp"
 #include "ParallelAlgorithms/Amr/Protocols/Projector.hpp"
 #include "Utilities/CallWithDynamicType.hpp"
@@ -104,7 +114,10 @@ struct InitializeEffectiveSource : tt::ConformsTo<::amr::protocols::Projector> {
       domain::Tags::Coordinates<Dim, Frame::Inertial>,
       domain::Tags::Domain<Dim>, domain::Tags::Element<Dim>,
       ::Tags::Mortars<domain::Tags::Coordinates<Dim, Frame::Inertial>, Dim>,
-      BackgroundTag, elliptic::dg::Tags::Massive, domain::Tags::Mesh<Dim>,
+      domain::Tags::Faces<Dim, domain::Tags::FaceNormal<Dim>>,
+      ::Tags::Mortars<domain::Tags::Mesh<Dim - 1>, Dim>,
+      ::Tags::Mortars<::Tags::MortarSize<Dim - 1>, Dim>, BackgroundTag,
+      elliptic::dg::Tags::Massive, domain::Tags::Mesh<Dim>,
       domain::Tags::DetInvJacobian<Frame::ElementLogical, Frame::Inertial>,
       Tags::WorldtubeBlocks<Dim>, Parallel::Tags::Metavariables>;
 
@@ -123,6 +136,10 @@ struct InitializeEffectiveSource : tt::ConformsTo<::amr::protocols::Projector> {
       const Domain<Dim>& domain, const Element<Dim>& element,
       const DirectionalIdMap<Dim, tnsr::I<DataVector, Dim>>&
           all_mortar_inertial_coords,
+      const DirectionMap<Dim, tnsr::i<DataVector, Dim>>& face_normals,
+      const DirectionalIdMap<Dim, Mesh<Dim - 1>>& mortar_meshes,
+      const DirectionalIdMap<Dim, std::array<Spectral::SegmentSize, Dim - 1>>&
+          mortar_sizes,
       const Background& background, const bool massive, const Mesh<Dim>& mesh,
       const Scalar<DataVector>& det_inv_jacobian,
       const std::optional<std::vector<size_t>>& worldtube_blocks,
@@ -226,13 +243,32 @@ struct InitializeEffectiveSource : tt::ConformsTo<::amr::protocols::Projector> {
       tnsr::I<ComplexDataVector, Dim> singular_field_flux_on_mortar{};
       ScalarSelfForce::fluxes(make_not_null(&singular_field_flux_on_mortar),
                               alpha_on_mortar, deriv_singular_field_on_mortar);
-      // Assuming mortar normal is just (1, 0) or (0, 1). This is true for the
-      // rectangular domains used in the self-force problem (AlignedLattice in
-      // r, theta coordinates).
-      tnsr::i<DataVector, Dim> mortar_normal{
-          mortar_inertial_coords.begin()->size(), 0.};
-      mortar_normal.get(mortar_id.direction().dimension()) =
-          mortar_id.direction().sign();
+      // Outward unit face normal (Euclidean, as used by the DG operator for
+      // this system), projected to the mortar if the mortar is nonconforming.
+      // On curved or rotated blocks (e.g. the 'HalfDisk' wedges) it is not
+      // aligned with the logical direction.
+      const auto& direction = mortar_id.direction();
+      const auto& face_normal = face_normals.at(direction);
+      const auto face_mesh = mesh.slice_away(direction.dimension());
+      const auto& mortar_mesh = mortar_meshes.at(mortar_id);
+      const auto& mortar_size = mortar_sizes.at(mortar_id);
+      tnsr::i<DataVector, Dim> mortar_normal{};
+      if (Spectral::needs_projection(face_mesh, mortar_mesh, mortar_size)) {
+        using normal_tag = ::Tags::Tempi<0, Dim>;
+        Variables<tmpl::list<normal_tag>> normal_on_face{
+            face_mesh.number_of_grid_points()};
+        get<normal_tag>(normal_on_face) = face_normal;
+        const auto normal_on_mortar = ::dg::project_to_mortar(
+            normal_on_face, face_mesh, mortar_mesh, mortar_size);
+        mortar_normal = get<normal_tag>(normal_on_mortar);
+        // The projection does not preserve the unit magnitude exactly
+        const DataVector normal_magnitude = get(magnitude(mortar_normal));
+        for (size_t d = 0; d < Dim; ++d) {
+          mortar_normal.get(d) /= normal_magnitude;
+        }
+      } else {
+        mortar_normal = face_normal;
+      }
       normal_dot_flux(
           make_not_null(&get<::Tags::NormalDotFlux<Tags::SingularField>>(
               singular_vars_on_mortar)),

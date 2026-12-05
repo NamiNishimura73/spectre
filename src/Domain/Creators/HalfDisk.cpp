@@ -7,6 +7,7 @@
 #include <cmath>
 #include <exception>
 #include <memory>
+#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -43,6 +44,9 @@ HalfDisk::HalfDisk(
     typename BoxHalfLength::type box_half_length,
     typename Center::type center, typename Scale::type scale,
     typename PolarRadialDistribution::type polar_radial_distribution,
+    typename InnerStripBounds::type inner_strip_bounds,
+    typename OuterStripBounds::type outer_strip_bounds,
+    typename UpperBound::type upper_bound,
     const typename InitialRefinement::type& initial_refinement,
     const typename InitialGridPoints::type& initial_number_of_grid_points,
     std::unique_ptr<domain::BoundaryConditions::BoundaryCondition>
@@ -57,6 +61,9 @@ HalfDisk::HalfDisk(
       center_(center),
       scale_(scale),
       polar_radial_distribution_(polar_radial_distribution),
+      inner_strip_bounds_(inner_strip_bounds),
+      outer_strip_bounds_(outer_strip_bounds),
+      upper_bound_(upper_bound),
       equator_boundary_condition_(std::move(equator_boundary_condition)),
       outer_boundary_condition_(std::move(outer_boundary_condition)) {
   if (inner_radius_ <= 0.) {
@@ -89,6 +96,29 @@ HalfDisk::HalfDisk(
   if (scale_[0] <= 0. or scale_[1] <= 0.) {
     PARSE_ERROR(context, "Scale factors must be positive.");
   }
+  // The strips must line up with the box: x_in < x_v < x_- on the left,
+  // x_+ < x_u < x_out on the right, and the top above the box.
+  const double x_minus = center_ - scale_[0] * box_half_length_;
+  const double x_plus = center_ + scale_[0] * box_half_length_;
+  const double y_top = scale_[1] * box_half_length_;
+  if (not(inner_strip_bounds_[0] < inner_strip_bounds_[1] and
+          inner_strip_bounds_[1] < x_minus)) {
+    PARSE_ERROR(context, "InnerStripBounds must be increasing and lie left of "
+                         "the box edge x_- = Center - s_x BoxHalfLength = "
+                             << x_minus << ".");
+  }
+  if (not(x_plus < outer_strip_bounds_[0] and
+          outer_strip_bounds_[0] < outer_strip_bounds_[1])) {
+    PARSE_ERROR(context, "OuterStripBounds must be increasing and lie right "
+                         "of the box edge x_+ = Center + s_x BoxHalfLength = "
+                             << x_plus << ".");
+  }
+  if (upper_bound_ <= y_top) {
+    PARSE_ERROR(context,
+                "UpperBound must be above the top of the box y_top = s_y "
+                "BoxHalfLength = "
+                    << y_top << ".");
+  }
   if ((equator_boundary_condition_ == nullptr) !=
       (outer_boundary_condition_ == nullptr)) {
     PARSE_ERROR(context,
@@ -105,7 +135,9 @@ HalfDisk::HalfDisk(
 
   block_names_ = {"Core",        "WedgeUpperX", "WedgeUpperY", "WedgeLowerX",
                   "PolarUpperX", "PolarUpperY", "PolarLowerX", "BoxUpperX",
-                  "BoxUpperY",   "BoxLowerX"};
+                  "BoxUpperY",   "BoxLowerX",   "D1Box",       "D3vLower",
+                  "D3vUpper",    "D3tLower",    "D3tUpper",    "D0tLower",
+                  "D0tUpper",    "D0uLower",    "D0uUpper"};
   // No "Core" group: a group must not share its name with a block, otherwise
   // ExpandOverBlocks reports a duplicate. The block name "Core" is enough.
   for (size_t i = 1; i < 4; ++i) {
@@ -116,6 +148,14 @@ HalfDisk::HalfDisk(
   }
   for (size_t i = 7; i < 10; ++i) {
     block_groups_["BoxLayer"].insert(block_names_[i]);
+  }
+  // Strips: groups D3v, D3t, D0t, D0u, each {<group>Lower, <group>Upper}.
+  // D1Box (block 10) is a single block, addressed by its name.
+  for (const auto& [group, first_block] :
+       std::array<std::pair<std::string, size_t>, 4>{
+           {{"D3v", 11}, {"D3t", 13}, {"D0t", 15}, {"D0u", 17}}}) {
+    block_groups_[group].insert(block_names_[first_block]);
+    block_groups_[group].insert(block_names_[first_block + 1]);
   }
 
   // Expand initial refinement and number of grid points over all blocks.
@@ -142,18 +182,31 @@ Domain<2> HalfDisk::create_domain() const {
   // Vertices: 0-3 core corners (-a,0), (a,0), (-a,a), (a,a);
   // 4-7 on the R_out circle at 180, 0, 135, 45 degrees;
   // 8-11 on the R_polar circle at 180, 0, 135, 45 degrees;
-  // 12-15 on the box: (-L,0), (L,0), (-L,L), (L,L).
+  // 12-15 on the box: (-L,0), (L,0), (-L,L), (L,L), i.e. in inertial
+  //   coordinates (x_-,0), (x_+,0), (x_-,y_top), (x_+,y_top);
+  // 16-17 at the top of the box column: (x_-,y_max), (x_+,y_max);
+  // 18-20 at x_v, 21-23 at x_in, 24-26 at x_u, 27-29 at x_out,
+  //   each at y = 0, y_top, y_max.
   const std::vector<std::array<size_t, 4>> corners{
-      {{0, 1, 2, 3}},     // Core
-      {{1, 5, 3, 7}},     // +x half wedge (thin layer)
-      {{3, 7, 2, 6}},     // +y wedge (thin layer)
-      {{2, 6, 0, 4}},     // -x half wedge (thin layer)
-      {{5, 9, 7, 11}},    // +x half wedge (polar layer)
-      {{7, 11, 6, 10}},   // +y wedge (polar layer)
-      {{6, 10, 4, 8}},    // -x half wedge (polar layer)
-      {{9, 13, 11, 15}},  // +x half wedge (box layer)
-      {{11, 15, 10, 14}}, // +y wedge (box layer)
-      {{10, 14, 8, 12}}   // -x half wedge (box layer)
+      {{0, 1, 2, 3}},      // Core
+      {{1, 5, 3, 7}},      // +x half wedge (thin layer)
+      {{3, 7, 2, 6}},      // +y wedge (thin layer)
+      {{2, 6, 0, 4}},      // -x half wedge (thin layer)
+      {{5, 9, 7, 11}},     // +x half wedge (polar layer)
+      {{7, 11, 6, 10}},    // +y wedge (polar layer)
+      {{6, 10, 4, 8}},     // -x half wedge (polar layer)
+      {{9, 13, 11, 15}},   // +x half wedge (box layer)
+      {{11, 15, 10, 14}},  // +y wedge (box layer)
+      {{10, 14, 8, 12}},   // -x half wedge (box layer)
+      {{14, 15, 16, 17}},  // D1Box
+      {{21, 18, 22, 19}},  // D3vLower
+      {{22, 19, 23, 20}},  // D3vUpper
+      {{18, 12, 19, 14}},  // D3tLower
+      {{19, 14, 20, 16}},  // D3tUpper
+      {{13, 24, 15, 25}},  // D0tLower
+      {{15, 25, 17, 26}},  // D0tUpper
+      {{24, 27, 25, 28}},  // D0uLower
+      {{25, 28, 26, 29}}   // D0uUpper
   };
 
   // Comoving (X, Y) -> inertial (x, y) = (center + s_x X, s_y Y)
@@ -225,6 +278,32 @@ Domain<2> HalfDisk::create_domain() const {
             to_inertial));
   }
 
+  // Affine blocks outside the box, directly in inertial coordinates with
+  // xi along x and eta along y. Their faces on the box edges x = x_-, x_+
+  // and y = y_top match the (affine in eta) outer faces of the box layer.
+  const double x_minus = center_ - scale_[0] * box_half_length_;
+  const double x_plus = center_ + scale_[0] * box_half_length_;
+  const double y_top = scale_[1] * box_half_length_;
+  const auto add_rectangle = [&coord_maps](const double x_lo, const double x_hi,
+                                           const double y_lo,
+                                           const double y_hi) {
+    coord_maps.emplace_back(
+        make_coordinate_map_base<Frame::BlockLogical, Frame::Inertial>(
+            Affine2D{Affine{-1., 1., x_lo, x_hi},
+                     Affine{-1., 1., y_lo, y_hi}}));
+  };
+  // D1Box
+  add_rectangle(x_minus, x_plus, y_top, upper_bound_);
+  // Strips, each split at y_top: D3v, D3t, D0t, D0u
+  for (const auto& [x_lo, x_hi] : std::array<std::pair<double, double>, 4>{
+           {{inner_strip_bounds_[0], inner_strip_bounds_[1]},
+            {inner_strip_bounds_[1], x_minus},
+            {x_plus, outer_strip_bounds_[0]},
+            {outer_strip_bounds_[0], outer_strip_bounds_[1]}}}) {
+    add_rectangle(x_lo, x_hi, 0., y_top);
+    add_rectangle(x_lo, x_hi, y_top, upper_bound_);
+  }
+
   return Domain<2>{std::move(coord_maps), corners,      {}, {},
                    block_names_,          block_groups_};
 }
@@ -238,8 +317,10 @@ HalfDisk::external_boundary_conditions() const {
   std::vector<DirectionMap<
       2, std::unique_ptr<domain::BoundaryConditions::BoundaryCondition>>>
       boundary_conditions{number_of_blocks};
-  // Equator (Y = 0) faces: core, and the +x / -x half wedges of all layers
-  for (const size_t block_id : {0_st, 1_st, 4_st, 7_st}) {
+  // Equator (y = 0) faces: core, the +x / -x half wedges of all layers, and
+  // the lower strip blocks
+  for (const size_t block_id :
+       {0_st, 1_st, 4_st, 7_st, 11_st, 13_st, 15_st, 17_st}) {
     boundary_conditions[block_id][Direction<2>::lower_eta()] =
         equator_boundary_condition_->get_clone();
   }
@@ -247,12 +328,22 @@ HalfDisk::external_boundary_conditions() const {
     boundary_conditions[block_id][Direction<2>::upper_eta()] =
         equator_boundary_condition_->get_clone();
   }
-  // Outer boundary (the box X = +-L, Y = L): upper xi of the box layer only.
-  // The circular faces of the thin and polar layers are internal.
-  for (size_t block_id = 7; block_id < 10; ++block_id) {
+  // Inner end of the domain (x_in): lower xi of D3v
+  for (const size_t block_id : {11_st, 12_st}) {
+    boundary_conditions[block_id][Direction<2>::lower_xi()] =
+        outer_boundary_condition_->get_clone();
+  }
+  // Outer end of the domain (x_out): upper xi of D0u
+  for (const size_t block_id : {17_st, 18_st}) {
     boundary_conditions[block_id][Direction<2>::upper_xi()] =
         outer_boundary_condition_->get_clone();
   }
+  // Top of the domain (y_max): upper eta of D1Box and the upper strip blocks
+  for (const size_t block_id : {10_st, 12_st, 14_st, 16_st, 18_st}) {
+    boundary_conditions[block_id][Direction<2>::upper_eta()] =
+        outer_boundary_condition_->get_clone();
+  }
+  // All wedge faces except those on y = 0 are now internal.
   return boundary_conditions;
 }
 

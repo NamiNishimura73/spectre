@@ -39,9 +39,9 @@ class CoordinateMap;
 
 namespace domain::creators {
 /*!
- * \brief Create a 2D half-box (upper half plane) from a half-square core
- * surrounded by three layers of wedges: square to circle, circle to circle,
- * and circle to square.
+ * \brief Create a 2D domain in the upper half plane: a half-square core
+ * surrounded by three layers of wedges (square to circle, circle to circle,
+ * circle to square), a rectangle on top, and two strips on each side.
  *
  * Blocks are built in "comoving" coordinates $(X, Y)$ with $Y \geq 0$ and then
  * placed in the inertial frame by the affine map
@@ -69,6 +69,21 @@ namespace domain::creators {
  *   $X = \pm L$, $Y = L$ with $L$ = `BoxHalfLength` (vertices 12-15 at
  *   $(-L, 0), (L, 0), (-L, L), (L, L)$).
  *
+ * The remaining blocks are affine and are defined directly in inertial
+ * coordinates $(x, y)$, with $\xi$ along $x$ and $\eta$ along $y$. With
+ * $x_\pm = c \pm s_x L$ (the box edges), $y_\mathrm{top} = s_y L$ (the box
+ * top), $[x_\mathrm{in}, x_v]$ = `InnerStripBounds`,
+ * $[x_u, x_\mathrm{out}]$ = `OuterStripBounds` and $y_\mathrm{max}$ =
+ * `UpperBound` (vertices 16-29, see `create_domain`):
+ * - 10 `D1Box`: $[x_-, x_+] \times [y_\mathrm{top}, y_\mathrm{max}]$.
+ * - 11-12 `D3vLower`, `D3vUpper`: $[x_\mathrm{in}, x_v]$.
+ * - 13-14 `D3tLower`, `D3tUpper`: $[x_v, x_-]$.
+ * - 15-16 `D0tLower`, `D0tUpper`: $[x_+, x_u]$.
+ * - 17-18 `D0uLower`, `D0uUpper`: $[x_u, x_\mathrm{out}]$.
+ * Every strip is split into $[0, y_\mathrm{top}]$ (Lower) and
+ * $[y_\mathrm{top}, y_\mathrm{max}]$ (Upper), so each block face meets exactly
+ * one neighbor.
+ *
  * In every wedge $\xi$ is radial (outward) and $\eta$ runs counterclockwise,
  * as in `Disk`. Blocks 1-3 (the thin layer) have a flat inner face (matching
  * the core) and a circular outer face of radius $R_\mathrm{out}$; their radial
@@ -77,13 +92,15 @@ namespace domain::creators {
  * have a circular inner face and a flat outer face through the box corners
  * (radius $\sqrt{2} L$); their radial distribution is always linear.
  *
- * Block groups: "Wedges" (thin layer), "PolarLayer" and "BoxLayer". The core
- * is a single block, addressed by its block name "Core" (a group with the
- * same name as a block is not allowed).
+ * Block groups: "Wedges" (thin layer), "PolarLayer", "BoxLayer", "D3v",
+ * "D3t", "D0t" and "D0u". The core and `D1Box` are single blocks, addressed by
+ * their block names (a group with the same name as a block is not allowed).
  *
- * External boundaries: the faces on $Y = 0$ get `EquatorBoundaryCondition`
- * (lower $\eta$ of blocks 0, 1, 4, 7; upper $\eta$ of blocks 3, 6, 9); the
- * outer box (upper $\xi$ of blocks 7-9) gets `OuterBoundaryCondition`.
+ * External boundaries: the faces on $y = 0$ get `EquatorBoundaryCondition`
+ * (lower $\eta$ of blocks 0, 1, 4, 7, 11, 13, 15, 17; upper $\eta$ of blocks
+ * 3, 6, 9). All other external faces get `OuterBoundaryCondition`: lower
+ * $\xi$ of 11-12 ($x_\mathrm{in}$), upper $\xi$ of 17-18 ($x_\mathrm{out}$),
+ * and upper $\eta$ of 10, 12, 14, 16, 18 ($y_\mathrm{max}$).
  *
  * \note Equiangular maps are not supported: the core is affine, and only the
  * non-equiangular wedge matches an affine core on the half-wedge faces. All
@@ -126,9 +143,8 @@ class HalfDisk : public DomainCreator<2> {
   struct BoxHalfLength {
     using type = double;
     static constexpr Options::String help = {
-        "Half-length L of the outer box in comoving coordinates: the box layer "
-        "maps the PolarOuterRadius circle to the lines X = +-L and Y = L. "
-        "This is the outer boundary of the half-disk."};
+        "Half-length L of the box in comoving coordinates: the box layer "
+        "maps the PolarOuterRadius circle to the lines X = +-L and Y = L."};
   };
 
   struct PolarRadialDistribution {
@@ -137,6 +153,31 @@ class HalfDisk : public DomainCreator<2> {
         "Radial distribution of grid points in the polar layer: Linear, "
         "Logarithmic or Inverse. (The thin layer is always Linear because it "
         "changes sphericity.)"};
+  };
+
+  struct InnerStripBounds {
+    using type = std::array<double, 2>;
+    static constexpr Options::String help = {
+        "Inertial x-bounds [x_inner, x_split] of the strips left of the box: "
+        "D3v covers [x_inner, x_split] and D3t covers [x_split, x_-], where "
+        "x_- = Center - s_x BoxHalfLength is the left edge of the box."};
+  };
+
+  struct OuterStripBounds {
+    using type = std::array<double, 2>;
+    static constexpr Options::String help = {
+        "Inertial x-bounds [x_split, x_outer] of the strips right of the box: "
+        "D0t covers [x_+, x_split] and D0u covers [x_split, x_outer], where "
+        "x_+ = Center + s_x BoxHalfLength is the right edge of the box."};
+  };
+
+  struct UpperBound {
+    using type = double;
+    static constexpr Options::String help = {
+        "Inertial y-coordinate of the top of the domain (the pole). The box "
+        "D1Box covers [y_top, UpperBound] above the box layer, where "
+        "y_top = s_y BoxHalfLength, and every strip is split at y_top into a "
+        "Lower and an Upper block."};
   };
 
   struct Center {
@@ -186,15 +227,16 @@ class HalfDisk : public DomainCreator<2> {
   struct OuterBoundaryCondition {
     static std::string name() { return "OuterBoundaryCondition"; }
     static constexpr Options::String help =
-        "The boundary condition to impose on the outer box "
-        "(X = +-BoxHalfLength, Y = BoxHalfLength).";
+        "The boundary condition to impose on all other external faces: the "
+        "inner and outer ends of the strips (x_inner, x_outer) and the top of "
+        "the domain (UpperBound).";
     using type = std::unique_ptr<BoundaryConditionsBase>;
   };
 
   using basic_options =
       tmpl::list<InnerRadius, OuterRadius, PolarOuterRadius, BoxHalfLength,
-                 Center, Scale,
-                 PolarRadialDistribution, InitialRefinement,
+                 Center, Scale, PolarRadialDistribution, InnerStripBounds,
+                 OuterStripBounds, UpperBound, InitialRefinement,
                  InitialGridPoints>;
 
   template <typename Metavariables>
@@ -212,13 +254,14 @@ class HalfDisk : public DomainCreator<2> {
       basic_options>;
 
   static constexpr Options::String help{
-      "Creates a 2D half-disk (Y >= 0) with ten Blocks: a half-square core, "
-      "a thin layer of three wedges (two half wedges and one full wedge) "
-      "whose inner faces are flat and outer faces are circular, a polar "
-      "layer of three circle-to-circle wedges, and a box layer of three "
-      "circle-to-square wedges whose outer faces form the box X = +-L, Y = L. "
-      "The domain is built in comoving coordinates and placed by "
-      "x = Center + s_x X, y = s_y Y."};
+      "Creates a 2D domain (y >= 0) with 19 Blocks: a half-square core, a "
+      "thin layer of three wedges (two half wedges and one full wedge) whose "
+      "inner faces are flat and outer faces are circular, a polar layer of "
+      "three circle-to-circle wedges, a box layer of three circle-to-square "
+      "wedges whose outer faces form the box X = +-L, Y = L, a rectangle on "
+      "top of the box, and two strips on each side of the box (each split "
+      "into a lower and an upper block). The wedges are built in comoving "
+      "coordinates and placed by x = Center + s_x X, y = s_y Y."};
 
   HalfDisk(typename InnerRadius::type inner_radius,
            typename OuterRadius::type outer_radius,
@@ -226,6 +269,9 @@ class HalfDisk : public DomainCreator<2> {
            typename BoxHalfLength::type box_half_length,
            typename Center::type center, typename Scale::type scale,
            typename PolarRadialDistribution::type polar_radial_distribution,
+           typename InnerStripBounds::type inner_strip_bounds,
+           typename OuterStripBounds::type outer_strip_bounds,
+           typename UpperBound::type upper_bound,
            const typename InitialRefinement::type& initial_refinement,
            const typename InitialGridPoints::type&
                initial_number_of_grid_points,
@@ -260,7 +306,7 @@ class HalfDisk : public DomainCreator<2> {
   }
 
  private:
-  static constexpr size_t number_of_blocks = 10;
+  static constexpr size_t number_of_blocks = 19;
 
   typename InnerRadius::type inner_radius_{};
   typename OuterRadius::type outer_radius_{};
@@ -269,6 +315,9 @@ class HalfDisk : public DomainCreator<2> {
   typename Center::type center_{};
   typename Scale::type scale_{};
   typename PolarRadialDistribution::type polar_radial_distribution_{};
+  typename InnerStripBounds::type inner_strip_bounds_{};
+  typename OuterStripBounds::type outer_strip_bounds_{};
+  typename UpperBound::type upper_bound_{};
   // Expanded over all blocks in the constructor
   std::vector<std::array<size_t, 2>> initial_refinement_{};
   std::vector<std::array<size_t, 2>> initial_number_of_grid_points_{};
