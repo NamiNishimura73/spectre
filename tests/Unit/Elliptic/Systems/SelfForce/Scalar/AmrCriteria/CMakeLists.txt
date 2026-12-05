@@ -4,6 +4,7 @@
 set(LIBRARY "Test_ScalarSelfForceAmrCriteria")
 
 set(LIBRARY_SOURCES
+  Test_IncreaseResolutionInDimensions.cpp
   Test_RefineAtPunctures.cpp
   )
 
