@@ -15,6 +15,7 @@
 #include "Elliptic/DiscontinuousGalerkin/DgElementArray.hpp"
 #include "Elliptic/Executables/Solver.hpp"
 #include "Elliptic/Systems/SelfForce/Scalar/Actions/InitializeEffectiveSource.hpp"
+#include "Elliptic/Systems/SelfForce/Scalar/AmrCriteria/IncreaseResolutionInDimensions.hpp"
 #include "Elliptic/Systems/SelfForce/Scalar/AmrCriteria/RefineAtPuncture.hpp"
 #include "Elliptic/Systems/SelfForce/Scalar/AnalyticData/CircularOrbit.hpp"
 #include "Elliptic/Systems/SelfForce/Scalar/BoundaryConditions/EquatorialSymmetry.hpp"
@@ -102,9 +103,11 @@ struct Metavariables {
                                   EquatorialSymmetry>>,
         tmpl::pair<
             ::amr::Criterion,
-            tmpl::push_back<::amr::Criteria::standard_criteria<
-                                volume_dim, typename system::primal_fields>,
-                            ScalarSelfForce::AmrCriteria::RefineAtPuncture>>,
+            tmpl::push_back<
+                ::amr::Criteria::standard_criteria<
+                    volume_dim, typename system::primal_fields>,
+                ScalarSelfForce::AmrCriteria::RefineAtPuncture,
+                ScalarSelfForce::AmrCriteria::IncreaseResolutionInDimensions>>,
         tmpl::pair<Event,
                    tmpl::flatten<tmpl::list<
                        Events::Completion,
