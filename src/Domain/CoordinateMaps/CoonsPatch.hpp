@@ -83,6 +83,12 @@ class CoonsPatch {
    *   \f$\vec{P}(s) = \vec{c} + R(\cos\varphi, \sin\varphi)\f$ with
    *   \f$\varphi = \varphi_0 + s(\varphi_1 - \varphi_0)\f$. This is the
    *   outer face of a `PolarSector`, so a Coons patch can be attached to it.
+   * - `cosine_arc(center, radius, phi0, phi1)`: the same arc, but with
+   *   \f$\cos\varphi\f$ linear in \f$s\f$,
+   *   \f$\cos\varphi = \cos\varphi_0 + s(\cos\varphi_1 - \cos\varphi_0)\f$
+   *   and \f$\sin\varphi = \sqrt{1 - \cos^2\varphi}\f$. This is the outer
+   *   face of a `PolarSector` with `AngularDistribution::Cosine`. Requires
+   *   \f$0 < \varphi_0, \varphi_1 < \pi\f$.
    * - `tanh_curve(x0, y0, y1, amplitude, length_scale)`: a curve that runs
    *   from \f$y_0\f$ to \f$y_1\f$ with
    *   \f$y(s) = y_0 + s(y_1 - y_0)\f$ and
@@ -92,7 +98,13 @@ class CoonsPatch {
    */
   class Edge {
    public:
-    enum class Type { Segment, ProjectedArc, TanhCurve, CircularArc };
+    enum class Type {
+      Segment,
+      ProjectedArc,
+      TanhCurve,
+      CircularArc,
+      CosineArc
+    };
 
     Edge() = default;
 
@@ -105,6 +117,8 @@ class CoonsPatch {
                            double length_scale);
     static Edge circular_arc(const std::array<double, 2>& center, double radius,
                              double phi0, double phi1);
+    static Edge cosine_arc(const std::array<double, 2>& center, double radius,
+                           double phi0, double phi1);
 
     /// The point \f$\vec{P}(s)\f$
     template <typename T>
@@ -126,10 +140,10 @@ class CoonsPatch {
     // Segment and ProjectedArc: endpoints a and b
     std::array<double, 2> a_{};
     std::array<double, 2> b_{};
-    // ProjectedArc and CircularArc: center and radius
+    // ProjectedArc, CircularArc and CosineArc: center and radius
     std::array<double, 2> center_{};
     double radius_{};
-    // CircularArc: start and end angles
+    // CircularArc and CosineArc: start and end angles
     double phi0_{};
     double phi1_{};
     // TanhCurve

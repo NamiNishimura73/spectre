@@ -43,6 +43,8 @@ HalfDiskPolar::HalfDiskPolar(
     typename InnerStripBounds::type inner_strip_bounds,
     typename OuterStripBounds::type outer_strip_bounds,
     typename UpperBound::type upper_bound,
+    typename MiddleSectorAngularDistribution::type
+        middle_sector_angular_distribution,
     const typename InitialRefinement::type& initial_refinement,
     const typename InitialGridPoints::type& initial_number_of_grid_points,
     std::unique_ptr<domain::BoundaryConditions::BoundaryCondition>
@@ -57,6 +59,7 @@ HalfDiskPolar::HalfDiskPolar(
       inner_strip_bounds_(inner_strip_bounds),
       outer_strip_bounds_(outer_strip_bounds),
       upper_bound_(upper_bound),
+      middle_sector_angular_distribution_(middle_sector_angular_distribution),
       equator_boundary_condition_(std::move(equator_boundary_condition)),
       outer_boundary_condition_(std::move(outer_boundary_condition)) {
   if (polar_radius_ <= 0.) {
@@ -186,6 +189,13 @@ Domain<2> HalfDiskPolar::create_domain() const {
   // Angular split shared by the polar sectors and the box layer
   const std::array<double, 4> phis{{0., 0.25 * M_PI, 0.75 * M_PI, M_PI}};
 
+  // Angular map of each sector: only the middle one (away from the equator,
+  // where a cosine map would degenerate) can be Cosine
+  using AngularDistribution = CoordinateMaps::AngularDistribution;
+  const std::array<AngularDistribution, 3> angular_distributions{
+      {AngularDistribution::Linear, middle_sector_angular_distribution_,
+       AngularDistribution::Linear}};
+
   // Polar sectors: a single map from logical to inertial coordinates (the
   // scaling is part of PolarSector so that the inverse Jacobian stays free of
   // NaNs on the collapsed face)
@@ -193,25 +203,33 @@ Domain<2> HalfDiskPolar::create_domain() const {
     coord_maps.emplace_back(
         make_coordinate_map_base<Frame::BlockLogical, Frame::Inertial>(
             PolarSector{0., polar_radius_, gsl::at(phis, i),
-                        gsl::at(phis, i + 1), {{center_, 0.}}, scale_}));
+                        gsl::at(phis, i + 1), {{center_, 0.}}, scale_,
+                        gsl::at(angular_distributions, i)}));
   }
 
   // Box layer: Coons patches in comoving coordinates. Left (xi = -1) = R arc,
-  // linear in phi (matches the polar sectors' outer faces), right = box face,
+  // parameterized like the adjacent polar sector's outer face (linear in phi,
+  // or in cos(phi) for a Cosine middle sector), right = box face,
   // bottom/top = rays from the arc points to the box points (or the equator).
   // So xi points outward and eta counterclockwise, as in the polar sectors
   // (right-handed; with the arc as bottom edge the frame is left-handed).
   const double r = polar_radius_;
   const double l = box_half_length_;
   const std::array<double, 2> origin{{0., 0.}};
-  const std::array<Edge, 3> arcs{
-      {Edge::circular_arc(origin, r, phis[0], phis[1]),
-       Edge::circular_arc(origin, r, phis[1], phis[2]),
-       Edge::circular_arc(origin, r, phis[2], phis[3])}};
+  const auto make_arc = [&origin, &r, &phis,
+                         &angular_distributions](const size_t i) {
+    return gsl::at(angular_distributions, i) == AngularDistribution::Cosine
+               ? Edge::cosine_arc(origin, r, gsl::at(phis, i),
+                                  gsl::at(phis, i + 1))
+               : Edge::circular_arc(origin, r, gsl::at(phis, i),
+                                    gsl::at(phis, i + 1));
+  };
+  const std::array<Edge, 3> arcs{{make_arc(0), make_arc(1), make_arc(2)}};
   // Arc points at 0, 45, 135, 180 degrees, evaluated from the arcs themselves
-  // so the Coons corners match exactly
+  // so the Coons corners match exactly. They are taken from the side arcs
+  // (always linear in phi); a cosine middle arc meets them to roundoff.
   const std::array<double, 2> arc_0 = arcs[0](0.);
-  const std::array<double, 2> arc_45 = arcs[1](0.);
+  const std::array<double, 2> arc_45 = arcs[0](1.);
   const std::array<double, 2> arc_135 = arcs[2](0.);
   const std::array<double, 2> arc_180 = arcs[2](1.);
   const std::array<double, 2> box_0{{l, 0.}};

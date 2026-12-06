@@ -47,7 +47,8 @@ Domain<2> make_domain() {
   // HalfDiskPolar blocks: 0-2 PolarLayer, 3-5 BoxLayer, 6 D1Box, 7-14 strips
   const domain::creators::HalfDiskPolar creator{
       1.5, 4.465, 10., {{0.8958, 0.1}}, {{1.866025403784, 5.}},
-      {{25., 50.}}, 1., size_t{0}, size_t{4}};
+      {{25., 50.}}, 1., domain::CoordinateMaps::AngularDistribution::Linear,
+      size_t{0}, size_t{4}};
   return creator.create_domain();
 }
 
