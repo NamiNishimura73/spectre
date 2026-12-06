@@ -67,6 +67,10 @@ namespace ScalarSelfForce::Actions {
  * the effective source and the singular field are set by the
  * ScalarSelfForce::AnalyticData::CircularOrbit class. Outside this region, the
  * fixed source and singular field are set to zero.
+ *
+ * If `Tags::SeriesSourceRadius` is set, the effective source (but not the
+ * singular field) at points closer to the particle than that metric distance
+ * is evaluated with the local series expansion.
  */
 template <typename System, typename BackgroundTag>
 struct InitializeEffectiveSource : tt::ConformsTo<::amr::protocols::Projector> {
@@ -88,7 +92,8 @@ struct InitializeEffectiveSource : tt::ConformsTo<::amr::protocols::Projector> {
  public:  // Iterable action
   using const_global_cache_tags =
       tmpl::list<elliptic::dg::Tags::Massive, BackgroundTag,
-                 Tags::NullSlicingBlocks<Dim>, Tags::WorldtubeBlocks<Dim>>;
+                 Tags::NullSlicingBlocks<Dim>, Tags::WorldtubeBlocks<Dim>,
+                 Tags::SeriesSourceRadius>;
   using simple_tags =
       tmpl::list<fixed_sources_tag, singular_vars_tag,
                  ::Tags::Mortars<singular_vars_on_mortars_tag, Dim>,
@@ -119,7 +124,8 @@ struct InitializeEffectiveSource : tt::ConformsTo<::amr::protocols::Projector> {
       ::Tags::Mortars<::Tags::MortarSize<Dim - 1>, Dim>, BackgroundTag,
       elliptic::dg::Tags::Massive, domain::Tags::Mesh<Dim>,
       domain::Tags::DetInvJacobian<Frame::ElementLogical, Frame::Inertial>,
-      Tags::WorldtubeBlocks<Dim>, Parallel::Tags::Metavariables>;
+      Tags::WorldtubeBlocks<Dim>, Tags::SeriesSourceRadius,
+      Parallel::Tags::Metavariables>;
 
   template <typename Background, typename Metavariables, typename... AmrData>
   static void apply(
@@ -143,6 +149,7 @@ struct InitializeEffectiveSource : tt::ConformsTo<::amr::protocols::Projector> {
       const Background& background, const bool massive, const Mesh<Dim>& mesh,
       const Scalar<DataVector>& det_inv_jacobian,
       const std::optional<std::vector<size_t>>& worldtube_blocks,
+      const std::optional<double>& series_source_radius,
       const Metavariables& /*meta*/, const AmrData&... /*amr_data*/) {
     const auto& circular_orbit =
         dynamic_cast<const ScalarSelfForce::AnalyticData::CircularOrbit&>(
@@ -191,8 +198,10 @@ struct InitializeEffectiveSource : tt::ConformsTo<::amr::protocols::Projector> {
     // Set the effective source if solving for the regular field
     const size_t num_points = mesh.number_of_grid_points();
     if (*field_is_regularized) {
-      const auto vars =
-          circular_orbit.variables(inertial_coords, analytic_tags_list{});
+      // The effective source is only needed in the volume; on mortars below
+      // only the singular field is used, which never uses the series.
+      const auto vars = circular_orbit.variables(
+          inertial_coords, analytic_tags_list{}, series_source_radius);
       fixed_sources->initialize(num_points);
       singular_vars->initialize(num_points);
       get<::Tags::FixedSource<Tags::MMode>>(*fixed_sources) =

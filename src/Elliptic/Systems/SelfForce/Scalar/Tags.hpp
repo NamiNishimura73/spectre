@@ -58,6 +58,17 @@ struct WorldtubeBlocks {
       "the block that contains the puncture.";
 };
 
+struct SeriesSourceRadius {
+  using group = OptionGroup;
+  using type = Options::Auto<double, Options::AutoLabel::None>;
+  static constexpr Options::String help =
+      "Metric distance rho_c from the particle below which the effective "
+      "source is evaluated with the local series expansion "
+      "(effsource_comoving_calc_m_series) instead of the full m-mode source "
+      "(effsource_calc_m). The singular field and its derivatives always use "
+      "effsource_calc_m. 'None': never use the series.";
+};
+
 }  // namespace OptionTags
 
 /// Tags for the ScalarSelfForce system.
@@ -225,6 +236,26 @@ struct WorldtubeBlocks : db::SimpleTag {
       }
     }
     return worldtube_block_ids;
+  }
+};
+
+/*!
+ * \brief Metric distance $\rho_c$ from the particle below which the effective
+ * source is evaluated with the local series expansion.
+ *
+ * $\rho^2 = r_0^2/\Delta_0\,(r-r_0)^2 + r_0^2(\theta-\pi/2)^2$, as in the
+ * EffectiveSource code. `std::nullopt` means the series is never used.
+ */
+struct SeriesSourceRadius : db::SimpleTag {
+  using type = std::optional<double>;
+  using option_tags = tmpl::list<OptionTags::SeriesSourceRadius>;
+  static constexpr bool pass_metavariables = false;
+  static type create_from_options(const std::optional<double>& radius) {
+    if (radius.has_value() and not(*radius > 0.)) {
+      ERROR_NO_TRACE("'SeriesSourceRadius' must be positive or 'None', but is "
+                     << *radius);
+    }
+    return radius;
   }
 };
 

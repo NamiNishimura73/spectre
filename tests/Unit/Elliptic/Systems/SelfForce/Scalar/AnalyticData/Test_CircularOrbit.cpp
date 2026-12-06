@@ -5,7 +5,9 @@
 
 #include <array>
 #include <complex>
+#include <cmath>
 #include <cstddef>
+#include <optional>
 
 #include "DataStructures/DataVector.hpp"
 #include "DataStructures/TaggedTuple.hpp"
@@ -159,5 +161,63 @@ SPECTRE_TEST_CASE(
 
   CHECK_ITERABLE_APPROX(get<0>(alpha)[0], expected_alpha0);
   CHECK_ITERABLE_APPROX(get<1>(alpha)[0], expected_alpha1);
+}
+
+SPECTRE_TEST_CASE(
+    "Unit.PointwiseFunctions.ScalarSelfForce.CircularOrbit.SeriesSource",
+    "[PointwiseFunctions][Unit]") {
+  // With a series-source radius rho_c, points with metric distance
+  // rho < rho_c use the local series expansion of the effective source. Check
+  // that (1) it agrees with the full m-mode source at rho = 2e-2, where both
+  // are accurate to ~1e-5 (closer to the particle effsource_calc_m loses
+  // digits to cancellations, ~1e-4 relative at rho ~ 1e-3), (2) points outside
+  // rho_c and the singular field are unchanged.
+  const double M = 1.;
+  const double chi = 0.5;
+  const double a = chi * M;
+  const double r_0 = 10.;
+  const double rho_c = 3.e-2;
+  const double delta_0 = square(r_0) - 2. * M * r_0 + square(a);
+  // rho^2 = r_0^2 / Delta_0 dr^2 + r_0^2 dtheta^2
+  const double s_r = sqrt(delta_0) / r_0;
+  const double s_theta = 1. / r_0;
+  const std::array<double, 2> rhos{{2.e-2, 5.e-2}};
+  const std::array<double, 3> angles{{0.3, 1.2, 2.5}};
+  const size_t num_points = rhos.size() * angles.size();
+  tnsr::I<DataVector, 2> x{num_points};
+  DataVector rho_of_point(num_points);
+  for (size_t i = 0; i < rhos.size(); ++i) {
+    for (size_t j = 0; j < angles.size(); ++j) {
+      const size_t k = i * angles.size() + j;
+      // Penetrating-horizon coordinates: x = (r, cos(theta))
+      get<0>(x)[k] = r_0 + s_r * rhos[i] * cos(angles[j]);
+      get<1>(x)[k] = cos(M_PI_2 + s_theta * rhos[i] * sin(angles[j]));
+      rho_of_point[k] = rhos[i];
+    }
+  }
+  for (int m_mode_number = 1; m_mode_number < 3; ++m_mode_number) {
+    CAPTURE(m_mode_number);
+    const auto circular_orbit = CircularOrbit{
+        M, chi, r_0, m_mode_number, {{2., 3., 20., 20.}}, true, false};
+    const auto full =
+        circular_orbit.variables(x, CircularOrbit::source_tags{});
+    const auto with_series = circular_orbit.variables(
+        x, CircularOrbit::source_tags{}, std::optional<double>{rho_c});
+    const auto& src_full = get(get<::Tags::FixedSource<Tags::MMode>>(full));
+    const auto& src_series =
+        get(get<::Tags::FixedSource<Tags::MMode>>(with_series));
+    for (size_t k = 0; k < num_points; ++k) {
+      CAPTURE(rho_of_point[k]);
+      if (rho_of_point[k] < rho_c) {
+        CHECK(src_series[k] != src_full[k]);
+        CHECK(std::abs(src_series[k] - src_full[k]) / std::abs(src_full[k]) <
+              5.e-5);
+      } else {
+        CHECK(src_series[k] == src_full[k]);
+      }
+    }
+    CHECK(get(get<Tags::SingularField>(with_series)) ==
+          get(get<Tags::SingularField>(full)));
+  }
 }
 }  // namespace ScalarSelfForce::AnalyticData
