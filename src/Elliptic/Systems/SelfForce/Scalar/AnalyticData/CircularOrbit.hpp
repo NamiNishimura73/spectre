@@ -292,8 +292,15 @@ class CircularOrbit : public elliptic::analytic_data::Background,
       const tnsr::I<DataVector, 2>& x, tmpl::list<Tags::MMode> /*meta*/);
 
   // Fixed sources
+  //
+  // If `series_source_radius` is set, the effective source at points with
+  // metric distance rho < series_source_radius from the particle is evaluated
+  // with the local series expansion `effsource_comoving_calc_m_series`
+  // instead of `effsource_calc_m` (see `Tags::SeriesSourceRadius`). The
+  // singular field and its derivatives always use `effsource_calc_m`.
   tuples::tagged_tuple_from_typelist<source_tags> variables(
-      const tnsr::I<DataVector, 2>& x, source_tags /*meta*/) const;
+      const tnsr::I<DataVector, 2>& x, source_tags /*meta*/,
+      std::optional<double> series_source_radius = std::nullopt) const;
 
   template <typename... RequestedTags>
   tuples::TaggedTuple<RequestedTags...> variables(

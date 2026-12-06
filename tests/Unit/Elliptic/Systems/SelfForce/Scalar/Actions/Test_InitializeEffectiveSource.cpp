@@ -96,11 +96,14 @@ SPECTRE_TEST_CASE("Unit.ScalarSelfForce.Actions.InitializeEffectiveSource",
                           domain::Tags::FunctionsOfTimeInitialize,
                           elliptic::dg::Tags::Massive,
                           elliptic::dg::Tags::Quadrature,
-                          ScalarSelfForce::Tags::NullSlicingBlocks<2>>{
+                          ScalarSelfForce::Tags::NullSlicingBlocks<2>,
+                          ScalarSelfForce::Tags::WorldtubeBlocks<2>,
+                          ScalarSelfForce::Tags::SeriesSourceRadius>{
           std::make_unique<ScalarSelfForce::AnalyticData::CircularOrbit>(
               1.0, 0.0, 6.0, 1, std::nullopt, false, false),
           domain_creator.create_domain(), domain_creator.functions_of_time(),
-false, Spectral::Quadrature::GaussLobatto, std::vector<size_t>{}}};
+false, Spectral::Quadrature::GaussLobatto, std::vector<size_t>{},
+          std::optional<std::vector<size_t>>{}, std::optional<double>{}}};
   const ::Tags::Mortars<domain::Tags::Coordinates<2, Frame::Inertial>, 2>::type
       empty_mortar_coords{};
   ActionTesting::emplace_component_and_initialize<element_array>(

@@ -43,6 +43,7 @@ ScalarSelfForce:
     - 'Block(0,2)'
     - 'Block(4,2)'
   WorldtubeBlocks: Auto
+  SeriesSourceRadius: None
 
 InitialGuess: *background
 

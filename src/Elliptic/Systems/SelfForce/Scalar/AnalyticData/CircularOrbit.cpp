@@ -247,7 +247,8 @@ CircularOrbit::variables(
     tmpl::list<
         ::Tags::FixedSource<Tags::MMode>, Tags::SingularField,
         ::Tags::deriv<Tags::SingularField, tmpl::size_t<2>, Frame::Inertial>,
-        Tags::BoyerLindquistRadius> /*meta*/) const {
+        Tags::BoyerLindquistRadius> /*meta*/,
+    const std::optional<double> series_source_radius) const {
   const double a = black_hole_spin_ * black_hole_mass_;
   const double M = black_hole_mass_;
   const double r_0 = orbital_radius_;
@@ -269,6 +270,10 @@ CircularOrbit::variables(
                      (sqrt(M * r_0) * sqrt(r_0 * r_0 - 3.0 * M * r_0 +
                                            2.0 * a * sqrt(M * r_0)));
     effsource_set_particle(&xp, e, l, 0.);
+    if (series_source_radius.has_value()) {
+      effsource_comoving_init(M, a);
+      effsource_comoving_set_particle(&xp, e, l, 0.);
+    }
   }
   const auto& r_star_or_r_or_sigma = get<0>(x);
   if (hyperboloidal_slicing_transitions_.has_value() and
@@ -346,6 +351,14 @@ CircularOrbit::variables(
     std::array<double, 8> dPhiS_dx{};
     std::array<double, 20> d2PhiS_dx2{};
     std::array<double, 2> src{};
+    // Metric distance from the particle, as defined in the EffectiveSource
+    // code: rho^2 = r_0^2 / Delta_0 (r - r_0)^2 + r_0^2 (theta - pi/2)^2
+    const double rho_sq_coeff_r =
+        square(r_0) / (square(r_0) - 2. * M * r_0 + square(a));
+    const double rho_sq_coeff_theta = square(r_0);
+    const double rho_c_sq = series_source_radius.has_value()
+                                ? square(*series_source_radius)
+                                : -1.;
     for (size_t i = 0; i < num_points; ++i) {
       x_i.t = 0;
       x_i.r = r[i];
@@ -353,6 +366,14 @@ CircularOrbit::variables(
       x_i.phi = 0;
       effsource_calc_m(m_mode_number_, &x_i, PhiS.data(), dPhiS_dx.data(),
                        d2PhiS_dx2.data(), src.data());
+      if (series_source_radius.has_value()) {
+        const double rho_sq =
+            rho_sq_coeff_r * square(x_i.r - r_0) +
+            rho_sq_coeff_theta * square(x_i.theta - M_PI_2);
+        if (rho_sq < rho_c_sq) {
+          effsource_comoving_calc_m_series(m_mode_number_, &x_i, src.data());
+        }
+      }
       get(effective_source)[i] = src[0] + std::complex<double>(0., 1.) * src[1];
       get(singular_field)[i] = PhiS[0] + std::complex<double>(0., 1.) * PhiS[1];
       get<0>(deriv_singular_field)[i] =

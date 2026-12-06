@@ -19,3 +19,16 @@ void effsource_calc(struct coordinate * x,
 void effsource_PhiS_m(int m, struct coordinate * x, double * PhiS);
 void effsource_calc_m(int m, struct coordinate * x,
   double * PhiS, double * dPhiS_dx, double * d2PhiS_dx2, double * src);
+
+/* Kerr circular orbit, comoving formulation (kerr-circular-comoving.c).
+ * Same normalization as effsource_calc_m; calc_m_series is the local series
+ * expansion of the m-mode effective source in the metric distance rho. */
+void effsource_comoving_init(double M, double a);
+void effsource_comoving_set_particle(struct coordinate * x_p, double e, double l, double ur_p);
+void effsource_comoving_PhiS(struct coordinate * x, double * PhiS);
+void effsource_comoving_calc(struct coordinate * x,
+  double * PhiS, double * dPhiS_dx, double * d2PhiS_dx2, double * src);
+void effsource_comoving_PhiS_m(int m, struct coordinate * x, double * PhiS);
+void effsource_comoving_calc_m(int m, struct coordinate * x,
+  double * PhiS, double * dPhiS_dx, double * d2PhiS_dx2, double * src);
+void effsource_comoving_calc_m_series(int m, struct coordinate * x, double * src);
