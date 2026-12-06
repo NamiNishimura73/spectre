@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <optional>
+#include <ostream>
 
 #include "DataStructures/Tensor/TypeAliases.hpp"
 
@@ -13,9 +14,30 @@
 namespace PUP {
 class er;
 }  // namespace PUP
+namespace Options {
+class Option;
+template <typename T>
+struct create_from_yaml;
+}  // namespace Options
 /// \endcond
 
 namespace domain::CoordinateMaps {
+
+/*!
+ * \brief How the angular logical coordinate of a `PolarSector` is mapped to
+ * the polar angle.
+ *
+ * - `Linear`: \f$\varphi\f$ is affine in \f$\eta\f$.
+ * - `Cosine`: \f$\cos\varphi\f$ is affine in \f$\eta\f$. A function
+ *   that is a polynomial in \f$\cos\varphi\f$ at fixed radius (e.g. the
+ *   puncture and effective source of the self-force problem, see
+ *   arXiv:2404.10083, Sec. IV) is then a polynomial in \f$\eta\f$. Requires
+ *   \f$0 < \varphi_0 < \varphi_1 < \pi\f$, because the map degenerates
+ *   where \f$\sin\varphi = 0\f$.
+ */
+enum class AngularDistribution { Linear, Cosine };
+
+std::ostream& operator<<(std::ostream& os, AngularDistribution distribution);
 
 /*!
  * \ingroup CoordinateMapsGroup
@@ -23,7 +45,8 @@ namespace domain::CoordinateMaps {
  * \brief Map from the logical square to an (anisotropically scaled) annular
  * sector, possibly reaching down to the center.
  *
- * \details The map is linear in the radius and in the angle,
+ * \details The map is linear in the radius and, for the default
+ * `AngularDistribution::Linear`, in the angle,
  * \f{align*}
  *   \rho &= \rho_\mathrm{in} + \tfrac{1}{2}(1 + \xi)
  *     (\rho_\mathrm{out} - \rho_\mathrm{in}), &
@@ -51,6 +74,12 @@ namespace domain::CoordinateMaps {
  * (\f$\det J = 0\f$), so its surface integrals vanish, and Gauss quadrature
  * places no volume grid points on it.
  *
+ * With `AngularDistribution::Cosine` the angle is instead given by
+ * \f$\cos\varphi = c_0 + \tfrac{1}{2}(1 + \eta)(c_1 - c_0)\f$ with
+ * \f$c_i = \cos\varphi_i\f$, and \f$\sin\varphi = \sqrt{1 -
+ * \cos^2\varphi}\f$ (so the sector must lie in \f$(0, \pi)\f$). The radial
+ * direction and the treatment of the collapsed face are unchanged.
+ *
  * The inverse of the center is \f$(\xi, \eta) = (-1, 0)\f$ (for
  * \f$\rho_\mathrm{in} = 0\f$), so a point lookup at the center finds every
  * sector that touches it.
@@ -61,7 +90,9 @@ class PolarSector {
 
   PolarSector(double inner_radius, double outer_radius, double phi0,
               double phi1, const std::array<double, 2>& center,
-              const std::array<double, 2>& scale);
+              const std::array<double, 2>& scale,
+              AngularDistribution angular_distribution =
+                  AngularDistribution::Linear);
 
   PolarSector() = default;
   ~PolarSector() = default;
@@ -100,8 +131,22 @@ class PolarSector {
   double phi1_{};
   std::array<double, 2> center_{};
   std::array<double, 2> scale_{};
+  AngularDistribution angular_distribution_{AngularDistribution::Linear};
 };
 
 bool operator!=(const PolarSector& lhs, const PolarSector& rhs);
 
 }  // namespace domain::CoordinateMaps
+
+template <>
+struct Options::create_from_yaml<domain::CoordinateMaps::AngularDistribution> {
+  template <typename Metavariables>
+  static domain::CoordinateMaps::AngularDistribution create(
+      const Options::Option& options) {
+    return create<void>(options);
+  }
+};
+template <>
+domain::CoordinateMaps::AngularDistribution
+Options::create_from_yaml<domain::CoordinateMaps::AngularDistribution>::create<
+    void>(const Options::Option& options);

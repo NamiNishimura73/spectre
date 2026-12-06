@@ -101,6 +101,19 @@ CoonsPatch::Edge CoonsPatch::Edge::circular_arc(
   return edge;
 }
 
+CoonsPatch::Edge CoonsPatch::Edge::cosine_arc(
+    const std::array<double, 2>& center, const double radius,
+    const double phi0, const double phi1) {
+  if (phi0 <= 0.0 or phi0 >= M_PI or phi1 <= 0.0 or phi1 >= M_PI) {
+    ERROR("A cosine arc needs 0 < phi0, phi1 < pi (sin(phi) must not "
+          "vanish), but phi0 = "
+          << phi0 << " and phi1 = " << phi1);
+  }
+  Edge edge = circular_arc(center, radius, phi0, phi1);
+  edge.type_ = Type::CosineArc;
+  return edge;
+}
+
 template <typename T>
 std::array<T, 2> CoonsPatch::Edge::operator()(const T& s) const {
   switch (type_) {
@@ -121,6 +134,14 @@ std::array<T, 2> CoonsPatch::Edge::operator()(const T& s) const {
       const T phi = phi0_ + s * (phi1_ - phi0_);
       return {{center_[0] + radius_ * cos(phi),
                center_[1] + radius_ * sin(phi)}};
+    }
+    case Type::CosineArc: {
+      // Same expression as PolarSector with AngularDistribution::Cosine, so
+      // the two faces agree to roundoff
+      const double c0 = cos(phi0_);
+      const T cos_phi = c0 + s * (cos(phi1_) - c0);
+      return {{center_[0] + radius_ * cos_phi,
+               center_[1] + radius_ * sqrt(1.0 - square(cos_phi))}};
     }
     default:
       ERROR("Unknown CoonsPatch::Edge type");
@@ -156,6 +177,14 @@ std::array<T, 2> CoonsPatch::Edge::deriv(const T& s) const {
       const double dphi_ds = phi1_ - phi0_;
       const T phi = phi0_ + s * dphi_ds;
       return {{-radius_ * dphi_ds * sin(phi), radius_ * dphi_ds * cos(phi)}};
+    }
+    case Type::CosineArc: {
+      // P = c + R (cos, sqrt(1 - cos^2))  =>  dP/ds = R dc/ds (1, -cos / sin)
+      const double c0 = cos(phi0_);
+      const double dc_ds = cos(phi1_) - c0;
+      const T cos_phi = c0 + s * dc_ds;
+      return {{make_with_value<T>(s, radius_ * dc_ds),
+               -radius_ * dc_ds * cos_phi / sqrt(1.0 - square(cos_phi))}};
     }
     default:
       ERROR("Unknown CoonsPatch::Edge type");

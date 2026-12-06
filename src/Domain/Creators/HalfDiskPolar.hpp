@@ -14,6 +14,7 @@
 
 #include "Domain/BoundaryConditions/BoundaryCondition.hpp"
 #include "Domain/BoundaryConditions/GetBoundaryConditionsBase.hpp"
+#include "Domain/CoordinateMaps/PolarSector.hpp"
 #include "Domain/Creators/DomainCreator.hpp"
 #include "Domain/Domain.hpp"
 #include "Domain/Structure/DirectionMap.hpp"
@@ -57,11 +58,16 @@ namespace domain::creators {
  * - 0-2 `PolarUpperX`, `PolarUpperY`, `PolarLowerX`: polar sectors
  *   $\rho \in [0, R]$ ($R$ = `PolarRadius`) with $\varphi$ in
  *   $[0, \pi/4]$, $[\pi/4, 3\pi/4]$, $[3\pi/4, \pi]$. $\xi$ is radial
- *   (outward) and $\eta$ runs counterclockwise.
+ *   (outward) and $\eta$ runs counterclockwise. The angular map of the
+ *   middle sector `PolarUpperY` is set by `MiddleSectorAngularDistribution`
+ *   (linear in $\varphi$ or in $\cos\varphi$, see
+ *   `CoordinateMaps::AngularDistribution`); the side sectors are always
+ *   linear in $\varphi$, because a cosine map degenerates on the equator.
  * - 3-5 `BoxUpperX`, `BoxUpperY`, `BoxLowerX`: box layer, Coons patches
  *   (`CoordinateMaps::CoonsPatch`) with the same angular split. The left
- *   ($\xi^-$) edge is the $R$ arc, linear in $\varphi$ (matching the polar
- *   sectors), the right ($\xi^+$) edge is the box face, and the bottom/top
+ *   ($\xi^-$) edge is the $R$ arc with the same angular parameterization as
+ *   the adjacent polar sector (so `BoxUpperY` follows
+ *   `MiddleSectorAngularDistribution`), the right ($\xi^+$) edge is the box face, and the bottom/top
  *   edges are the rays from the arc points to the box corners (or the
  *   equator). As in the polar sectors, $\xi$ points outward and $\eta$ runs
  *   counterclockwise.
@@ -151,6 +157,15 @@ class HalfDiskPolar : public DomainCreator<2> {
         "BoxHalfLength), and every strip is split at y_top."};
   };
 
+  struct MiddleSectorAngularDistribution {
+    using type = CoordinateMaps::AngularDistribution;
+    static constexpr Options::String help = {
+        "Angular map of the middle polar sector (phi in [pi/4, 3pi/4]) and of "
+        "the box-layer block outside it: 'Linear' (phi linear in the logical "
+        "coordinate) or 'Cosine' (cos(phi) linear in the logical coordinate). "
+        "The side sectors at the equator are always Linear."};
+  };
+
   struct InitialRefinement {
     using type =
         std::variant<size_t, std::array<size_t, 2>,
@@ -195,8 +210,8 @@ class HalfDiskPolar : public DomainCreator<2> {
 
   using basic_options =
       tmpl::list<PolarRadius, BoxHalfLength, Center, Scale, InnerStripBounds,
-                 OuterStripBounds, UpperBound, InitialRefinement,
-                 InitialGridPoints>;
+                 OuterStripBounds, UpperBound, MiddleSectorAngularDistribution,
+                 InitialRefinement, InitialGridPoints>;
 
   template <typename Metavariables>
   using options = tmpl::conditional_t<
@@ -225,6 +240,8 @@ class HalfDiskPolar : public DomainCreator<2> {
                 typename InnerStripBounds::type inner_strip_bounds,
                 typename OuterStripBounds::type outer_strip_bounds,
                 typename UpperBound::type upper_bound,
+                typename MiddleSectorAngularDistribution::type
+                    middle_sector_angular_distribution,
                 const typename InitialRefinement::type& initial_refinement,
                 const typename InitialGridPoints::type&
                     initial_number_of_grid_points,
@@ -268,6 +285,9 @@ class HalfDiskPolar : public DomainCreator<2> {
   typename InnerStripBounds::type inner_strip_bounds_{};
   typename OuterStripBounds::type outer_strip_bounds_{};
   typename UpperBound::type upper_bound_{};
+  typename MiddleSectorAngularDistribution::type
+      middle_sector_angular_distribution_{
+          CoordinateMaps::AngularDistribution::Linear};
   // Expanded over all blocks in the constructor
   std::vector<std::array<size_t, 2>> initial_refinement_{};
   std::vector<std::array<size_t, 2>> initial_number_of_grid_points_{};

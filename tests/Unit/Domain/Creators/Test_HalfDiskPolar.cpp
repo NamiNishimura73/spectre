@@ -40,7 +40,11 @@ constexpr double box_half_length = 4.465;
 constexpr double center = 10.;
 constexpr std::array<double, 2> scale{{0.8958, 0.1}};
 
-creators::HalfDiskPolar make_creator(const bool with_boundary_conditions) {
+using AngularDistribution = CoordinateMaps::AngularDistribution;
+
+creators::HalfDiskPolar make_creator(
+    const bool with_boundary_conditions,
+    const AngularDistribution middle = AngularDistribution::Linear) {
   return {polar_radius,
           box_half_length,
           center,
@@ -48,6 +52,7 @@ creators::HalfDiskPolar make_creator(const bool with_boundary_conditions) {
           {{1.866025403784, 5.}},
           {{25., 50.}},
           1.,
+          middle,
           std::unordered_map<std::string, std::array<size_t, 2>>{
               {"PolarLayer", {{2, 0}}},
               {"BoxLayer", {{1, 0}}},
@@ -61,9 +66,10 @@ creators::HalfDiskPolar make_creator(const bool with_boundary_conditions) {
           with_boundary_conditions ? create_boundary_condition() : nullptr};
 }
 
-void test_layout() {
+void test_layout(const AngularDistribution middle) {
   INFO("Layout");
-  const auto creator = make_creator(true);
+  CAPTURE(middle);
+  const auto creator = make_creator(true, middle);
   const auto domain = creator.create_domain();
   const auto& blocks = domain.blocks();
   REQUIRE(blocks.size() == 15);
@@ -162,9 +168,28 @@ void test_layout() {
       CHECK(boundary_conditions[i].contains(direction));
     }
   }
-  CHECK(make_creator(false).external_boundary_conditions().empty());
+  CHECK(make_creator(false, middle).external_boundary_conditions().empty());
 
-  domain::creators::register_derived_with_charm();
+  // The middle sector and the box-layer block outside it use the requested
+  // angular map: on their shared face, cos(phi) (Cosine) or phi (Linear) is
+  // affine in eta. The side sectors are always linear in phi.
+  for (const size_t i : {size_t{1}, size_t{4}}) {
+    CAPTURE(i);
+    const double xi_face = i == 1 ? 1.0 : -1.0;
+    for (const double eta : {-1.0, -0.5, 0.0, 0.3, 1.0}) {
+      const tnsr::I<double, 2, Frame::BlockLogical> point{{{xi_face, eta}}};
+      const auto x = blocks[i].stationary_map()(point);
+      const double cos_phi = (get<0>(x) - center) / scale[0] / polar_radius;
+      const double t = 0.5 * (eta + 1.0);
+      if (middle == AngularDistribution::Cosine) {
+        CHECK(cos_phi == approx(cos(0.25 * M_PI) +
+                                t * (cos(0.75 * M_PI) - cos(0.25 * M_PI))));
+      } else {
+        CHECK(cos_phi == approx(cos(0.25 * M_PI + t * 0.5 * M_PI)));
+      }
+    }
+  }
+
   test_serialization(domain);
 }
 
@@ -173,19 +198,22 @@ void test_parse_errors() {
   CHECK_THROWS_WITH(
       (creators::HalfDiskPolar{
           5.0, box_half_length, center, scale, {{1.9, 5.}}, {{25., 50.}}, 1.,
-          size_t{0}, size_t{4}}),
+          AngularDistribution::Linear, size_t{0}, size_t{4}}),
       Catch::Matchers::ContainsSubstring(
           "BoxHalfLength must be larger than PolarRadius"));
   CHECK_THROWS_WITH(
       (creators::HalfDiskPolar{
           polar_radius, box_half_length, center, scale, {{1.9, 6.5}},
-          {{25., 50.}}, 1., size_t{0}, size_t{4}}),
+          {{25., 50.}}, 1., AngularDistribution::Linear, size_t{0},
+          size_t{4}}),
       Catch::Matchers::ContainsSubstring("InnerStripBounds"));
 }
 }  // namespace
 
 SPECTRE_TEST_CASE("Unit.Domain.Creators.HalfDiskPolar", "[Domain][Unit]") {
-  test_layout();
+  domain::creators::register_derived_with_charm();
+  test_layout(AngularDistribution::Linear);
+  test_layout(AngularDistribution::Cosine);
   test_parse_errors();
 }
 }  // namespace domain

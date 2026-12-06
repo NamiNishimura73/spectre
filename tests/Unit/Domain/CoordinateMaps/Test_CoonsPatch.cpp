@@ -126,14 +126,33 @@ void test_circular_arc() {
   }
 }
 
+// The cosine arc is linear in cos(phi) and lies on the same circle
+void test_cosine_arc() {
+  INFO("Cosine arc");
+  const auto arc = Edge::cosine_arc({{1.0, 2.0}}, 3.0, 0.25 * M_PI, 0.75 * M_PI);
+  const double c0 = cos(0.25 * M_PI);
+  const double c1 = cos(0.75 * M_PI);
+  for (const double s : {0.0, 0.2, 0.5, 1.0}) {
+    const double phi = acos(c0 + s * (c1 - c0));
+    CHECK_ITERABLE_APPROX(arc(s), (std::array{1.0 + 3.0 * cos(phi),
+                                              2.0 + 3.0 * sin(phi)}));
+  }
+  // Same end points as the circular arc
+  const auto circular =
+      Edge::circular_arc({{1.0, 2.0}}, 3.0, 0.25 * M_PI, 0.75 * M_PI);
+  CHECK_ITERABLE_APPROX(arc(0.0), circular(0.0));
+  CHECK_ITERABLE_APPROX(arc(1.0), circular(1.0));
+}
+
 // Edge derivatives against finite differences
 void test_edge_derivatives() {
   INFO("Edge derivatives");
-  const std::array<Edge, 4> edges{
+  const std::array<Edge, 5> edges{
       {Edge::segment({{0.1, -0.2}}, {{1.3, 0.7}}),
        Edge::projected_arc({{0.5, 0.0}}, 2.0, {{-1.0, 0.0}}, {{-1.0, 1.0}}),
        Edge::tanh_curve(-4.0, 0.0, 10.0, -0.6, 1.0),
-       Edge::circular_arc({{0.3, -0.1}}, 1.5, 0.25 * M_PI, 0.75 * M_PI)}};
+       Edge::circular_arc({{0.3, -0.1}}, 1.5, 0.25 * M_PI, 0.75 * M_PI),
+       Edge::cosine_arc({{0.3, -0.1}}, 1.5, 0.25 * M_PI, 0.75 * M_PI)}};
   const double h = 1.e-6;
   for (const auto& edge : edges) {
     for (const double s : {0.0, 0.1, 0.5, 0.93, 1.0}) {
@@ -224,6 +243,10 @@ void test_errors() {
                     Catch::Matchers::ContainsSubstring("must be positive"));
   CHECK_THROWS_WITH(Edge::circular_arc({{0.0, 0.0}}, 1.0, 1.0, 1.0),
                     Catch::Matchers::ContainsSubstring("phi1 != phi0"));
+  CHECK_THROWS_WITH(Edge::cosine_arc({{0.0, 0.0}}, 1.0, 0.0, 1.0),
+                    Catch::Matchers::ContainsSubstring("0 < phi0, phi1 < pi"));
+  CHECK_THROWS_WITH(Edge::cosine_arc({{0.0, 0.0}}, 1.0, 1.0, M_PI),
+                    Catch::Matchers::ContainsSubstring("0 < phi0, phi1 < pi"));
 }
 }  // namespace
 
@@ -232,6 +255,7 @@ SPECTRE_TEST_CASE("Unit.Domain.CoordinateMaps.CoonsPatch", "[Domain][Unit]") {
   test_quadrilateral();
   test_projected_arc_matches_wedge();
   test_circular_arc();
+  test_cosine_arc();
   test_edge_derivatives();
   test_d1_column();
   test_errors();
