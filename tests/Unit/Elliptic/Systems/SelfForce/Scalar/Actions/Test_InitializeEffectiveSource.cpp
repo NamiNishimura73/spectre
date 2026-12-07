@@ -17,6 +17,8 @@
 #include "Domain/Creators/Tags/InitialRefinementLevels.hpp"
 #include "Domain/Structure/ElementId.hpp"
 #include "Domain/Tags.hpp"
+#include "Domain/Tags/FaceNormal.hpp"
+#include "Domain/Tags/Faces.hpp"
 #include "Elliptic/BoundaryConditions/AnalyticSolution.hpp"
 #include "Elliptic/BoundaryConditions/BoundaryConditionType.hpp"
 #include "Elliptic/DiscontinuousGalerkin/Actions/InitializeDomain.hpp"
@@ -26,6 +28,8 @@
 #include "Elliptic/Systems/SelfForce/Scalar/FirstOrderSystem.hpp"
 #include "Elliptic/Tags.hpp"
 #include "Framework/ActionTesting.hpp"
+#include "NumericalAlgorithms/DiscontinuousGalerkin/Tags.hpp"
+#include "NumericalAlgorithms/Spectral/Mesh.hpp"
 #include "Options/Protocols/FactoryCreation.hpp"
 #include "Parallel/Phase.hpp"
 #include "Utilities/Algorithm.hpp"
@@ -52,7 +56,10 @@ struct ElementArray {
                   domain::Tags::InitialRefinementLevels<2>,
                   domain::Tags::InitialExtents<2>,
                   ::Tags::Mortars<domain::Tags::Coordinates<2, Frame::Inertial>,
-                                  2>>>,
+                                  2>,
+                  domain::Tags::Faces<2, domain::Tags::FaceNormal<2>>,
+                  ::Tags::Mortars<domain::Tags::Mesh<1>, 2>,
+                  ::Tags::Mortars<::Tags::MortarSize<1>, 2>>>,
               elliptic::dg::Actions::InitializeDomain<2>>>,
       Parallel::PhaseActions<Parallel::Phase::Testing,
                              tmpl::list<InitializeEffectiveSource<
@@ -102,18 +109,23 @@ SPECTRE_TEST_CASE("Unit.ScalarSelfForce.Actions.InitializeEffectiveSource",
           std::make_unique<ScalarSelfForce::AnalyticData::CircularOrbit>(
               1.0, 0.0, 6.0, 1, std::nullopt, false, false),
           domain_creator.create_domain(), domain_creator.functions_of_time(),
-false, Spectral::Quadrature::GaussLobatto, std::vector<size_t>{},
+          false, Spectral::Quadrature::GaussLobatto, std::vector<size_t>{},
           std::optional<std::vector<size_t>>{}, std::optional<double>{}}};
+  // No mortar data: the elements' mortars are not set up here, so the
+  // singular field on mortars (tested in the executable) is not computed.
   const ::Tags::Mortars<domain::Tags::Coordinates<2, Frame::Inertial>, 2>::type
       empty_mortar_coords{};
-  ActionTesting::emplace_component_and_initialize<element_array>(
-      &runner, element_regularized,
-      {domain_creator.initial_refinement_levels(),
-       domain_creator.initial_extents(), empty_mortar_coords});
-  ActionTesting::emplace_component_and_initialize<element_array>(
-      &runner, element_unregularized,
-      {domain_creator.initial_refinement_levels(),
-       domain_creator.initial_extents(), empty_mortar_coords});
+  const domain::Tags::Faces<2, domain::Tags::FaceNormal<2>>::type
+      empty_face_normals{};
+  const ::Tags::Mortars<domain::Tags::Mesh<1>, 2>::type empty_mortar_meshes{};
+  const ::Tags::Mortars<::Tags::MortarSize<1>, 2>::type empty_mortar_sizes{};
+  for (const auto& element_id : {element_regularized, element_unregularized}) {
+    ActionTesting::emplace_component_and_initialize<element_array>(
+        &runner, element_id,
+        {domain_creator.initial_refinement_levels(),
+         domain_creator.initial_extents(), empty_mortar_coords,
+         empty_face_normals, empty_mortar_meshes, empty_mortar_sizes});
+  }
   ActionTesting::next_action<element_array>(make_not_null(&runner),
                                             element_regularized);
   ActionTesting::next_action<element_array>(make_not_null(&runner),

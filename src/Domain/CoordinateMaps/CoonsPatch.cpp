@@ -35,54 +35,6 @@ CoonsPatch::Edge CoonsPatch::Edge::segment(const std::array<double, 2>& a,
   return edge;
 }
 
-CoonsPatch::Edge CoonsPatch::Edge::projected_arc(
-    const std::array<double, 2>& center, const double radius,
-    const std::array<double, 2>& a, const std::array<double, 2>& b) {
-  if (radius <= 0.0) {
-    ERROR("The radius of a projected arc must be positive, but is " << radius);
-  }
-  // The segment from a to b must not pass through the center, otherwise the
-  // projection is undefined. The closest point of the segment to the center
-  // is at s = -a.(b-a)/|b-a|^2, clamped to [0, 1].
-  const double d0 = b[0] - a[0];
-  const double d1 = b[1] - a[1];
-  const double dd = d0 * d0 + d1 * d1;
-  const double s_min =
-      dd > 0.0 ? std::clamp(-(a[0] * d0 + a[1] * d1) / dd, 0.0, 1.0) : 0.0;
-  const double q_min = std::hypot(a[0] + s_min * d0, a[1] + s_min * d1);
-  if (q_min <= 1.e-14 * std::max(std::hypot(a[0], a[1]), 1.0)) {
-    ERROR("The segment of a projected arc must not pass through its center.");
-  }
-  Edge edge{};
-  edge.type_ = Type::ProjectedArc;
-  edge.center_ = center;
-  edge.radius_ = radius;
-  edge.a_ = a;
-  edge.b_ = b;
-  return edge;
-}
-
-CoonsPatch::Edge CoonsPatch::Edge::tanh_curve(const double x0, const double y0,
-                                              const double y1,
-                                              const double amplitude,
-                                              const double length_scale) {
-  if (length_scale <= 0.0) {
-    ERROR("The length scale of a tanh curve must be positive, but is "
-          << length_scale);
-  }
-  if (y1 == y0) {
-    ERROR("A tanh curve must have y1 != y0.");
-  }
-  Edge edge{};
-  edge.type_ = Type::TanhCurve;
-  edge.x0_ = x0;
-  edge.y0_ = y0;
-  edge.y1_ = y1;
-  edge.amplitude_ = amplitude;
-  edge.length_scale_ = length_scale;
-  return edge;
-}
-
 CoonsPatch::Edge CoonsPatch::Edge::circular_arc(
     const std::array<double, 2>& center, const double radius,
     const double phi0, const double phi1) {
@@ -119,17 +71,6 @@ std::array<T, 2> CoonsPatch::Edge::operator()(const T& s) const {
   switch (type_) {
     case Type::Segment:
       return {{a_[0] + s * (b_[0] - a_[0]), a_[1] + s * (b_[1] - a_[1])}};
-    case Type::ProjectedArc: {
-      const T q0 = a_[0] + s * (b_[0] - a_[0]);
-      const T q1 = a_[1] + s * (b_[1] - a_[1]);
-      const T radius_over_q = radius_ / sqrt(square(q0) + square(q1));
-      return {{center_[0] + radius_over_q * q0,
-               center_[1] + radius_over_q * q1}};
-    }
-    case Type::TanhCurve: {
-      const T y = y0_ + s * (y1_ - y0_);
-      return {{x0_ + amplitude_ * tanh((y - y0_) / length_scale_), y}};
-    }
     case Type::CircularArc: {
       const T phi = phi0_ + s * (phi1_ - phi0_);
       return {{center_[0] + radius_ * cos(phi),
@@ -154,25 +95,6 @@ std::array<T, 2> CoonsPatch::Edge::deriv(const T& s) const {
     case Type::Segment:
       return {{make_with_value<T>(s, b_[0] - a_[0]),
                make_with_value<T>(s, b_[1] - a_[1])}};
-    case Type::ProjectedArc: {
-      // P = c + R q / |q|  =>  dP/ds = R (d - q (q.d) / |q|^2) / |q|
-      const double d0 = b_[0] - a_[0];
-      const double d1 = b_[1] - a_[1];
-      const T q0 = a_[0] + s * d0;
-      const T q1 = a_[1] + s * d1;
-      const T q_squared = square(q0) + square(q1);
-      const T q_dot_d_over_q_squared = (q0 * d0 + q1 * d1) / q_squared;
-      const T radius_over_q = radius_ / sqrt(q_squared);
-      return {{radius_over_q * (d0 - q0 * q_dot_d_over_q_squared),
-               radius_over_q * (d1 - q1 * q_dot_d_over_q_squared)}};
-    }
-    case Type::TanhCurve: {
-      const double dy_ds = y1_ - y0_;
-      const T y = y0_ + s * dy_ds;
-      const T tanh_arg = tanh((y - y0_) / length_scale_);
-      return {{amplitude_ * (1.0 - square(tanh_arg)) * dy_ds / length_scale_,
-               make_with_value<T>(s, dy_ds)}};
-    }
     case Type::CircularArc: {
       const double dphi_ds = phi1_ - phi0_;
       const T phi = phi0_ + s * dphi_ds;
@@ -202,11 +124,6 @@ void CoonsPatch::Edge::pup(PUP::er& p) {
   p | b_;
   p | center_;
   p | radius_;
-  p | x0_;
-  p | y0_;
-  p | y1_;
-  p | amplitude_;
-  p | length_scale_;
   p | phi0_;
   p | phi1_;
 }
@@ -214,10 +131,7 @@ void CoonsPatch::Edge::pup(PUP::er& p) {
 bool operator==(const CoonsPatch::Edge& lhs, const CoonsPatch::Edge& rhs) {
   return lhs.type_ == rhs.type_ and lhs.a_ == rhs.a_ and lhs.b_ == rhs.b_ and
          lhs.center_ == rhs.center_ and lhs.radius_ == rhs.radius_ and
-         lhs.x0_ == rhs.x0_ and lhs.y0_ == rhs.y0_ and lhs.y1_ == rhs.y1_ and
-         lhs.amplitude_ == rhs.amplitude_ and
-         lhs.length_scale_ == rhs.length_scale_ and lhs.phi0_ == rhs.phi0_ and
-         lhs.phi1_ == rhs.phi1_;
+         lhs.phi0_ == rhs.phi0_ and lhs.phi1_ == rhs.phi1_;
 }
 
 bool operator!=(const CoonsPatch::Edge& lhs, const CoonsPatch::Edge& rhs) {

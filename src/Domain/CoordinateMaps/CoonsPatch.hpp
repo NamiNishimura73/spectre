@@ -51,9 +51,8 @@ namespace domain::CoordinateMaps {
  * reversed) are conforming.
  *
  * The available edge types are listed in `CoonsPatch::Edge`. In particular,
- * `Edge::projected_arc` reproduces the outer face of a non-equiangular
- * `Wedge<2>` with outer sphericity 1, so a Coons patch can be attached to the
- * outside of such a wedge.
+ * the arcs reproduce the outer face of a `PolarSector`, so a Coons patch can
+ * be attached to the outside of such a sector.
  *
  * The inverse is computed with a Newton-Raphson iteration. The Jacobian is
  * singular where two edges meet at a corner with zero angle (tangent edges);
@@ -69,15 +68,6 @@ class CoonsPatch {
    * Construct with one of the static functions:
    * - `segment(a, b)`: the straight segment
    *   \f$\vec{P}(s) = \vec{a} + s(\vec{b} - \vec{a})\f$.
-   * - `projected_arc(center, radius, a, b)`: the segment from \f$\vec{a}\f$ to
-   *   \f$\vec{b}\f$ projected radially onto the circle of radius \f$R\f$
-   *   around `center`, \f$\vec{P}(s) = \vec{c} + R\,\vec{q}/|\vec{q}|\f$ with
-   *   \f$\vec{q} = \vec{a} + s(\vec{b} - \vec{a})\f$. The points \f$\vec{a}\f$
-   *   and \f$\vec{b}\f$ are relative to `center`, and their scale does not
-   *   matter. For \f$\vec{a}\f$, \f$\vec{b}\f$ on a side of the unit square
-   *   this is the outer face of a non-equiangular `Wedge<2>` with outer
-   *   sphericity 1, e.g. `a = {-1, 0}`, `b = {-1, 1}` for the upper half of
-   *   the \f$-x\f$ wedge.
    * - `circular_arc(center, radius, phi0, phi1)`: the arc of radius \f$R\f$
    *   around `center` with the angle linear in \f$s\f$,
    *   \f$\vec{P}(s) = \vec{c} + R(\cos\varphi, \sin\varphi)\f$ with
@@ -89,32 +79,15 @@ class CoonsPatch {
    *   and \f$\sin\varphi = \sqrt{1 - \cos^2\varphi}\f$. This is the outer
    *   face of a `PolarSector` with `AngularDistribution::Cosine`. Requires
    *   \f$0 < \varphi_0, \varphi_1 < \pi\f$.
-   * - `tanh_curve(x0, y0, y1, amplitude, length_scale)`: a curve that runs
-   *   from \f$y_0\f$ to \f$y_1\f$ with
-   *   \f$y(s) = y_0 + s(y_1 - y_0)\f$ and
-   *   \f$x(s) = x_0 + A \tanh\big((y(s) - y_0) / \ell\big)\f$. It starts at
-   *   \f$(x_0, y_0)\f$ with slope \f$dx/dy = A/\ell\f$ and becomes parallel to
-   *   the \f$y\f$-axis for \f$y - y_0 \gg \ell\f$.
    */
   class Edge {
    public:
-    enum class Type {
-      Segment,
-      ProjectedArc,
-      TanhCurve,
-      CircularArc,
-      CosineArc
-    };
+    enum class Type { Segment, CircularArc, CosineArc };
 
     Edge() = default;
 
     static Edge segment(const std::array<double, 2>& a,
                         const std::array<double, 2>& b);
-    static Edge projected_arc(const std::array<double, 2>& center,
-                              double radius, const std::array<double, 2>& a,
-                              const std::array<double, 2>& b);
-    static Edge tanh_curve(double x0, double y0, double y1, double amplitude,
-                           double length_scale);
     static Edge circular_arc(const std::array<double, 2>& center, double radius,
                              double phi0, double phi1);
     static Edge cosine_arc(const std::array<double, 2>& center, double radius,
@@ -137,21 +110,14 @@ class CoonsPatch {
 
    private:
     Type type_{Type::Segment};
-    // Segment and ProjectedArc: endpoints a and b
+    // Segment: endpoints a and b
     std::array<double, 2> a_{};
     std::array<double, 2> b_{};
-    // ProjectedArc, CircularArc and CosineArc: center and radius
+    // CircularArc and CosineArc: center, radius, start and end angles
     std::array<double, 2> center_{};
     double radius_{};
-    // CircularArc and CosineArc: start and end angles
     double phi0_{};
     double phi1_{};
-    // TanhCurve
-    double x0_{};
-    double y0_{};
-    double y1_{};
-    double amplitude_{};
-    double length_scale_{};
   };
 
   CoonsPatch(Edge bottom, Edge top, Edge left, Edge right);
