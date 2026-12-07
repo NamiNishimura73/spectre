@@ -10,6 +10,7 @@ spectre_target_sources(
   PRIVATE
   IncreaseResolutionInDimensions.cpp
   RefineAtPuncture.cpp
+  RefineAtPunctureInDimensions.cpp
   )
 
 spectre_target_headers(
@@ -18,6 +19,7 @@ spectre_target_headers(
   HEADERS
   IncreaseResolutionInDimensions.hpp
   RefineAtPuncture.hpp
+  RefineAtPunctureInDimensions.hpp
   )
 
 target_link_libraries(

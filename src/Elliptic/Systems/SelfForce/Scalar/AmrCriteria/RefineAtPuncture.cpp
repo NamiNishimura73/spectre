@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstddef>
+#include <string>
 
 #include "DataStructures/Tensor/Tensor.hpp"
 #include "Domain/Amr/Flag.hpp"
@@ -17,25 +18,26 @@
 
 namespace ScalarSelfForce::AmrCriteria {
 
-std::array<amr::Flag, 2> RefineAtPuncture::impl(
+namespace detail {
+bool element_contains_puncture(
     const elliptic::analytic_data::Background& background,
-    const Domain<2>& domain, const ElementId<2>& element_id) {
+    const Domain<2>& domain, const ElementId<2>& element_id,
+    const std::string& criterion_name) {
   const auto circular_orbit_ptr =
       dynamic_cast<const ScalarSelfForce::AnalyticData::CircularOrbit*>(
           &background);
   if (circular_orbit_ptr == nullptr) {
-    ERROR(
-        "RefineAtPuncture only works with 'CircularOrbit'. "
-        "See ScalarSelfForce::AmrCriteria::RefineAtPuncture for details.");
+    ERROR(criterion_name << " only works with 'CircularOrbit'. "
+                            "See ScalarSelfForce::AmrCriteria::"
+                         << criterion_name << " for details.");
   }
   const auto puncture_position = circular_orbit_ptr->puncture_position();
-  // Split (h-refine) the element if it contains the puncture
   const auto& block = domain.blocks()[element_id.block_id()];
   // Check if the puncture is in the block
   auto block_logical_coords =
       block_logical_coordinates_single_point(puncture_position, block);
   if (not block_logical_coords.has_value()) {
-    return make_array<2>(amr::Flag::DoNothing);
+    return false;
   }
   // Snap to center of the block to avoid asymmetric refinement from round-off
   // error for the usual case where the puncture is at the center of a block.
@@ -44,10 +46,20 @@ std::array<amr::Flag, 2> RefineAtPuncture::impl(
       block_logical_coords->get(d) = 0.;
     }
   }
-  if (not element_logical_coordinates(*block_logical_coords, element_id)) {
-    return make_array<2>(amr::Flag::DoNothing);
-  }
-  return make_array<2>(amr::Flag::Split);
+  return element_logical_coordinates(*block_logical_coords, element_id)
+      .has_value();
+}
+}  // namespace detail
+
+std::array<amr::Flag, 2> RefineAtPuncture::impl(
+    const elliptic::analytic_data::Background& background,
+    const Domain<2>& domain, const ElementId<2>& element_id) {
+  // Split (h-refine) the element if it contains the puncture
+  return make_array<2>(
+      detail::element_contains_puncture(background, domain, element_id,
+                                        "RefineAtPuncture")
+          ? amr::Flag::Split
+          : amr::Flag::DoNothing);
 }
 
 PUP::able::PUP_ID RefineAtPuncture::my_PUP_ID = 0;  // NOLINT

@@ -19,6 +19,7 @@
 #include "Elliptic/Systems/SelfForce/Scalar/Actions/InitializeEffectiveSource.hpp"
 #include "Elliptic/Systems/SelfForce/Scalar/AmrCriteria/IncreaseResolutionInDimensions.hpp"
 #include "Elliptic/Systems/SelfForce/Scalar/AmrCriteria/RefineAtPuncture.hpp"
+#include "Elliptic/Systems/SelfForce/Scalar/AmrCriteria/RefineAtPunctureInDimensions.hpp"
 #include "Elliptic/Systems/SelfForce/Scalar/AnalyticData/CircularOrbit.hpp"
 #include "Elliptic/Systems/SelfForce/Scalar/BoundaryConditions/EquatorialSymmetry.hpp"
 #include "Elliptic/Systems/SelfForce/Scalar/BoundaryConditions/None.hpp"
@@ -111,6 +112,7 @@ struct Metavariables {
                 ::amr::Criteria::standard_criteria<
                     volume_dim, typename system::primal_fields>,
                 ScalarSelfForce::AmrCriteria::RefineAtPuncture,
+                ScalarSelfForce::AmrCriteria::RefineAtPunctureInDimensions,
                 ScalarSelfForce::AmrCriteria::IncreaseResolutionInDimensions>>,
         tmpl::pair<Event,
                    tmpl::flatten<tmpl::list<

@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <pup.h>
+#include <string>
 
 #include "Domain/Amr/Flag.hpp"
 #include "Domain/Creators/Tags/Domain.hpp"
@@ -22,6 +23,16 @@
 #include "Utilities/TMPL.hpp"
 
 namespace ScalarSelfForce::AmrCriteria {
+
+namespace detail {
+/// Whether the element contains the puncture of the `CircularOrbit`
+/// background (errors for any other background). `criterion_name` is used in
+/// the error message.
+bool element_contains_puncture(
+    const elliptic::analytic_data::Background& background,
+    const Domain<2>& domain, const ElementId<2>& element_id,
+    const std::string& criterion_name);
+}  // namespace detail
 
 /*!
  * \brief h-refine (split) elements containing a puncture
