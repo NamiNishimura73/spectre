@@ -445,8 +445,18 @@ struct InitializeFacesAndMortars : tt::ConformsTo<::amr::protocols::Projector> {
                              inv_metric_on_face);
       }
       auto& face_jacobian = (*face_jacobians)[direction];
-      get(face_jacobian) =
-          get(face_normal_magnitude) / get(determinant(inv_jacobian_on_face));
+      // A face that collapses to a point (e.g. the center of a polar sector
+      // reaching rho = 0, see `domain::CoordinateMaps::PolarSector`) has zero
+      // length, so its face Jacobian is zero. Guard the division there, since
+      // division by zero is trapped.
+      const auto det_inv_jacobian_on_face =
+          determinant(inv_jacobian_on_face);
+      get(face_jacobian) = get(face_normal_magnitude);
+      for (size_t i = 0; i < get(face_jacobian).size(); ++i) {
+        const double det_inv_jac = get(det_inv_jacobian_on_face)[i];
+        get(face_jacobian)[i] =
+            det_inv_jac == 0. ? 0. : get(face_jacobian)[i] / det_inv_jac;
+      }
       for (auto& component : inv_jacobian_on_face) {
         component *= get(face_jacobian);
       }

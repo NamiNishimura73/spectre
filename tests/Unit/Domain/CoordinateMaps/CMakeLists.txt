@@ -7,6 +7,7 @@ set(LIBRARY_SOURCES
   Test_Affine.cpp
   Test_BulgedCube.cpp
   Test_Composition.cpp
+  Test_CoonsPatch.cpp
   Test_CoordinateMap.cpp
   Test_CylindricalEndcap.cpp
   Test_CylindricalFlatEndcap.cpp
@@ -24,6 +25,7 @@ set(LIBRARY_SOURCES
   Test_Identity.cpp
   Test_Interval.cpp
   Test_KerrHorizonConforming.cpp
+  Test_PolarSector.cpp
   Test_PolarToCartesian.cpp
   Test_ProductMaps.cpp
   Test_Rotation.cpp

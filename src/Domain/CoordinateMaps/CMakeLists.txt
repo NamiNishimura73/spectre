@@ -11,6 +11,7 @@ spectre_target_sources(
   Affine.cpp
   BulgedCube.cpp
   Composition.cpp
+  CoonsPatch.cpp
   CylindricalEndcap.cpp
   CylindricalEndcapHelpers.cpp
   CylindricalFlatEndcap.cpp
@@ -34,6 +35,7 @@ spectre_target_sources(
   Identity.cpp
   Interval.cpp
   KerrHorizonConforming.cpp
+  PolarSector.cpp
   PolarToCartesian.cpp
   Rotation.cpp
   SpecialMobius.cpp
@@ -52,6 +54,7 @@ spectre_target_headers(
   AutodiffInstantiationTypes.hpp
   BulgedCube.hpp
   Composition.hpp
+  CoonsPatch.hpp
   CoordinateMap.hpp
   CoordinateMap.tpp
   CoordinateMapHelpers.hpp
@@ -79,6 +82,7 @@ spectre_target_headers(
   Interval.hpp
   KerrHorizonConforming.hpp
   MapInstantiationMacros.hpp
+  PolarSector.hpp
   PolarToCartesian.hpp
   ProductMaps.hpp
   ProductMaps.tpp
