@@ -77,6 +77,16 @@ namespace domain::creators {
  *   `D0tUpper`, `D0uLower`, `D0uUpper`: the strips as in `HalfDisk`, split at
  *   $y_\mathrm{top}$.
  *
+ * Polar rings: if `PolarRadius` is a list \f$[\rho_1, \dots, \rho_K = R]\f$
+ * with \f$K > 1\f$, the polar layer is made of \f$K\f$ rings with the same
+ * angular split and angular maps, ring \f$i\f$ covering \f$\rho \in
+ * [\rho_i, \rho_{i+1}]\f$ (\f$\rho_0 = 0\f$). Ring 0 stays blocks 0-2 (it
+ * reaches the center), named `PolarRing0UpperX` etc.; rings \f$i \geq 1\f$
+ * are appended as blocks \f$15 + 3(i-1) + \{0, 1, 2\}\f$. Each ring is a
+ * block group `PolarRing<i>`, and `PolarLayer` holds all rings, so every ring
+ * can get its own resolution and AMR settings. Their equator faces get
+ * `EquatorBoundaryCondition` like the polar sectors of ring 0.
+ *
  * Block groups: "PolarLayer", "BoxLayer", "D3v", "D3t", "D0t", "D0u".
  * `D1Box` is addressed by its block name.
  *
@@ -107,10 +117,14 @@ class HalfDiskPolar : public DomainCreator<2> {
                             CoordinateMaps::CoonsPatch, Affine2D>>;
 
   struct PolarRadius {
-    using type = double;
+    using type = std::variant<double, std::vector<double>>;
     static constexpr Options::String help = {
-        "Outer radius R of the polar sectors (comoving coordinates). The polar "
-        "sectors cover rho in [0, R]; the box layer covers R to the box."};
+        "Outer radius R of the polar sectors (comoving coordinates), or an "
+        "increasing list of ring radii [rho_1, ..., rho_K = R]. The polar "
+        "sectors cover rho in [0, R]; the box layer covers R to the box. With a "
+        "list, the polar layer is made of K rings of blocks, ring i covering "
+        "[rho_i, rho_(i+1)] (rho_0 = 0), so that every ring can have its own "
+        "resolution and AMR settings."};
   };
 
   struct BoxHalfLength {
@@ -228,7 +242,8 @@ class HalfDiskPolar : public DomainCreator<2> {
       basic_options>;
 
   static constexpr Options::String help{
-      "Creates a 2D domain (y >= 0) with 15 Blocks: three polar sectors that "
+      "Creates a 2D domain (y >= 0) with 15 Blocks (plus 3 per additional "
+      "polar ring): three polar sectors that "
       "reach down to the center (linear in radius and angle, no Cartesian "
       "core), a box layer of three Coons patches from the polar circle to the "
       "box X = +-L, Y = L, a rectangle on top of the box, and two strips on "
@@ -260,6 +275,9 @@ class HalfDiskPolar : public DomainCreator<2> {
 
   Domain<2> create_domain() const override;
 
+  /// Number of polar rings (1 if `PolarRadius` is a single number)
+  size_t number_of_polar_rings() const { return polar_radii_.size(); }
+
   std::vector<DirectionMap<
       2, std::unique_ptr<domain::BoundaryConditions::BoundaryCondition>>>
   external_boundary_conditions() const override;
@@ -276,9 +294,11 @@ class HalfDiskPolar : public DomainCreator<2> {
   }
 
  private:
-  static constexpr size_t number_of_blocks = 15;
+  // 15 blocks with a single polar ring, plus 3 per additional ring
+  size_t number_of_blocks_{15};
 
-  typename PolarRadius::type polar_radius_{};
+  // Outer radii of the polar rings, increasing; the last one is R
+  std::vector<double> polar_radii_{};
   typename BoxHalfLength::type box_half_length_{};
   typename Center::type center_{};
   typename Scale::type scale_{};

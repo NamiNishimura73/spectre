@@ -10,6 +10,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "DataStructures/Tensor/Tensor.hpp"
@@ -24,6 +25,7 @@
 #include "Framework/TestHelpers.hpp"
 #include "Helpers/Domain/BoundaryConditions/BoundaryCondition.hpp"
 #include "Helpers/Domain/DomainTestHelpers.hpp"
+#include "Utilities/Literals.hpp"
 
 namespace domain {
 namespace {
@@ -193,6 +195,140 @@ void test_layout(const AngularDistribution middle) {
   test_serialization(domain);
 }
 
+void test_rings(const AngularDistribution middle) {
+  INFO("Polar rings");
+  CAPTURE(middle);
+  const std::vector<double> radii{0.875, 1.75, 3.5};
+  const creators::HalfDiskPolar creator{
+      radii,
+      box_half_length,
+      center,
+      scale,
+      {{1.866025403784, 5.}},
+      {{25., 50.}},
+      1.,
+      middle,
+      std::unordered_map<std::string, std::array<size_t, 2>>{
+          {"PolarRing0", {{1, 0}}},
+          {"PolarRing1", {{0, 0}}},
+          {"PolarRing2", {{0, 0}}},
+          {"BoxLayer", {{0, 1}}},
+          {"D1Box", {{1, 0}}},
+          {"D3v", {{0, 0}}},
+          {"D3t", {{0, 0}}},
+          {"D0t", {{0, 0}}},
+          {"D0u", {{1, 0}}}},
+      std::unordered_map<std::string, std::array<size_t, 2>>{
+          {"PolarRing0", {{4, 10}}},
+          {"PolarRing1", {{5, 14}}},
+          {"PolarRing2", {{6, 18}}},
+          {"BoxLayer", {{8, 8}}},
+          {"D1Box", {{8, 8}}},
+          {"D3v", {{8, 8}}},
+          {"D3t", {{8, 8}}},
+          {"D0t", {{8, 8}}},
+          {"D0u", {{8, 8}}}},
+      create_boundary_condition(),
+      create_boundary_condition()};
+  CHECK(creator.number_of_polar_rings() == 3);
+  const auto domain = creator.create_domain();
+  const auto& blocks = domain.blocks();
+  REQUIRE(blocks.size() == 21);
+  const auto block_names = creator.block_names();
+  REQUIRE(block_names.size() == 21);
+  for (size_t i = 0; i < blocks.size(); ++i) {
+    CHECK(blocks[i].name() == block_names[i]);
+  }
+  CHECK(block_names[0] == "PolarRing0UpperX");
+  CHECK(block_names[2] == "PolarRing0LowerX");
+  CHECK(block_names[3] == "BoxUpperX");
+  CHECK(block_names[15] == "PolarRing1UpperX");
+  CHECK(block_names[20] == "PolarRing2LowerX");
+  CHECK(domain.block_groups() == creator.block_groups());
+  CHECK(creator.block_groups().at("PolarLayer").size() == 9);
+  for (const std::string ring : {"PolarRing0", "PolarRing1", "PolarRing2"}) {
+    CHECK(creator.block_groups().at(ring).size() == 3);
+  }
+  // Per-ring resolution reaches the right blocks
+  const auto extents = creator.initial_extents();
+  for (size_t s = 0; s < 3; ++s) {
+    CHECK(extents[s] == std::array<size_t, 2>{{4, 10}});
+    CHECK(extents[15 + s] == std::array<size_t, 2>{{5, 14}});
+    CHECK(extents[18 + s] == std::array<size_t, 2>{{6, 18}});
+  }
+
+  // Ring 0 -> ring 1 -> ring 2 -> box layer, radially (xi outward)
+  for (size_t s = 0; s < 3; ++s) {
+    CAPTURE(s);
+    CHECK(blocks[s].external_boundaries().contains(Direction<2>::lower_xi()));
+    CHECK(blocks[s].neighbors().at(Direction<2>::upper_xi()).ids() ==
+          std::unordered_set<size_t>{15 + s});
+    CHECK(blocks[15 + s].neighbors().at(Direction<2>::lower_xi()).ids() ==
+          std::unordered_set<size_t>{s});
+    CHECK(blocks[15 + s].neighbors().at(Direction<2>::upper_xi()).ids() ==
+          std::unordered_set<size_t>{18 + s});
+    CHECK(blocks[18 + s].neighbors().at(Direction<2>::upper_xi()).ids() ==
+          std::unordered_set<size_t>{3 + s});
+    CHECK(blocks[3 + s].neighbors().at(Direction<2>::lower_xi()).ids() ==
+          std::unordered_set<size_t>{18 + s});
+    // Neighbors in angle within the same ring
+    for (const size_t first : {0_st, 15_st, 18_st}) {
+      if (s > 0) {
+        CHECK(blocks[first + s].neighbors().at(Direction<2>::lower_eta()).ids() ==
+              std::unordered_set<size_t>{first + s - 1});
+      }
+    }
+  }
+
+  test_physical_separation(blocks);
+  test_initial_domain(domain, creator.initial_refinement_levels());
+  for (const auto& block : blocks) {
+    CAPTURE(block.name());
+    for (const double xi : {-0.9, 0.0, 1.0}) {
+      for (const double eta : {-1.0, 0.0, 1.0}) {
+        const tnsr::I<double, 2, Frame::BlockLogical> point{{{xi, eta}}};
+        const auto jac = block.stationary_map().jacobian(point);
+        CHECK(get<0, 0>(jac) * get<1, 1>(jac) -
+                  get<0, 1>(jac) * get<1, 0>(jac) >
+              0.0);
+      }
+    }
+  }
+  // Ring radii: the outer face of ring i lies on rho_(i+1)
+  for (const auto& [first, rho] :
+       std::array<std::pair<size_t, double>, 3>{
+           {{0, radii[0]}, {15, radii[1]}, {18, radii[2]}}}) {
+    for (size_t s = 0; s < 3; ++s) {
+      for (const double eta : {-0.7, 0.2}) {
+        const tnsr::I<double, 2, Frame::BlockLogical> point{{{1.0, eta}}};
+        const auto x = blocks[first + s].stationary_map()(point);
+        CHECK(std::hypot((get<0>(x) - center) / scale[0],
+                         get<1>(x) / scale[1]) == approx(rho));
+      }
+    }
+  }
+  // The particle is only in ring 0
+  const tnsr::I<double, 2, Frame::Inertial> particle{{{center, 0.}}};
+  for (size_t i = 0; i < blocks.size(); ++i) {
+    CAPTURE(blocks[i].name());
+    CHECK(block_logical_coordinates_single_point(particle, blocks[i])
+              .has_value() == (i < 3));
+  }
+  // Every external face has a boundary condition, internal faces don't
+  const auto boundary_conditions = creator.external_boundary_conditions();
+  REQUIRE(boundary_conditions.size() == blocks.size());
+  for (size_t i = 0; i < blocks.size(); ++i) {
+    CAPTURE(blocks[i].name());
+    CHECK(boundary_conditions[i].size() ==
+          blocks[i].external_boundaries().size());
+    for (const auto& direction : blocks[i].external_boundaries()) {
+      CAPTURE(direction);
+      CHECK(boundary_conditions[i].contains(direction));
+    }
+  }
+  test_serialization(domain);
+}
+
 void test_parse_errors() {
   INFO("Parse errors");
   CHECK_THROWS_WITH(
@@ -207,6 +343,19 @@ void test_parse_errors() {
           {{25., 50.}}, 1., AngularDistribution::Linear, size_t{0},
           size_t{4}}),
       Catch::Matchers::ContainsSubstring("InnerStripBounds"));
+  CHECK_THROWS_WITH(
+      (creators::HalfDiskPolar{
+          std::vector<double>{1.75, 0.875, 3.5}, box_half_length, center,
+          scale, {{1.9, 5.}}, {{25., 50.}}, 1., AngularDistribution::Linear,
+          size_t{0}, size_t{4}}),
+      Catch::Matchers::ContainsSubstring("must be increasing"));
+  CHECK_THROWS_WITH(
+      (creators::HalfDiskPolar{
+          std::vector<double>{0.875, 1.75, 5.0}, box_half_length, center,
+          scale, {{1.9, 5.}}, {{25., 50.}}, 1., AngularDistribution::Linear,
+          size_t{0}, size_t{4}}),
+      Catch::Matchers::ContainsSubstring(
+          "BoxHalfLength must be larger than PolarRadius"));
 }
 }  // namespace
 
@@ -214,6 +363,8 @@ SPECTRE_TEST_CASE("Unit.Domain.Creators.HalfDiskPolar", "[Domain][Unit]") {
   domain::creators::register_derived_with_charm();
   test_layout(AngularDistribution::Linear);
   test_layout(AngularDistribution::Cosine);
+  test_rings(AngularDistribution::Linear);
+  test_rings(AngularDistribution::Cosine);
   test_parse_errors();
 }
 }  // namespace domain
