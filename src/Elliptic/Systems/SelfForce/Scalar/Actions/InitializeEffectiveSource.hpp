@@ -254,8 +254,8 @@ struct InitializeEffectiveSource : tt::ConformsTo<::amr::protocols::Projector> {
                               alpha_on_mortar, deriv_singular_field_on_mortar);
       // Outward unit face normal (Euclidean, as used by the DG operator for
       // this system), projected to the mortar if the mortar is nonconforming.
-      // On curved or rotated blocks (e.g. the 'HalfDisk' wedges) it is not
-      // aligned with the logical direction.
+      // On curved or rotated blocks (e.g. the 'HalfDiskPolar' sectors and box
+      // layer) it is not aligned with the logical direction.
       const auto& direction = mortar_id.direction();
       const auto& face_normal = face_normals.at(direction);
       const auto face_mesh = mesh.slice_away(direction.dimension());

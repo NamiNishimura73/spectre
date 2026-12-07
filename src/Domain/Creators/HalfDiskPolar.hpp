@@ -43,10 +43,9 @@ namespace domain::creators {
  * reach down to the center (no Cartesian core), a box layer from the polar
  * circle to a box, a rectangle on top of the box, and two strips on each side.
  *
- * This is a variant of `HalfDisk` without the core and the thin
- * (square-to-circle) layer: the three innermost blocks are
- * `CoordinateMaps::PolarSector`s with inner radius zero, linear in the radius
- * and in the angle, whose lower \f$\xi\f$ faces all collapse to the center.
+ * The three innermost blocks are `CoordinateMaps::PolarSector`s with inner
+ * radius zero, linear in the radius and in the angle, whose lower \f$\xi\f$
+ * faces all collapse to the center.
  *
  * Blocks are built in "comoving" coordinates $(X, Y)$ with $Y \geq 0$ and
  * placed in the inertial frame by $x = c + s_x X$, $y = s_y Y$ ($c$ =
@@ -67,15 +66,20 @@ namespace domain::creators {
  *   (`CoordinateMaps::CoonsPatch`) with the same angular split. The left
  *   ($\xi^-$) edge is the $R$ arc with the same angular parameterization as
  *   the adjacent polar sector (so `BoxUpperY` follows
- *   `MiddleSectorAngularDistribution`), the right ($\xi^+$) edge is the box face, and the bottom/top
- *   edges are the rays from the arc points to the box corners (or the
- *   equator). As in the polar sectors, $\xi$ points outward and $\eta$ runs
- *   counterclockwise.
+ *   `MiddleSectorAngularDistribution`), the right ($\xi^+$) edge is the box
+ *   face, and the bottom/top edges are the rays from the arc points to the
+ *   box corners (or the equator). As in the polar sectors, $\xi$ points
+ *   outward and $\eta$ runs counterclockwise.
  * - 6 `D1Box`: $[x_-, x_+] \times [y_\mathrm{top}, y_\mathrm{max}]$ with
  *   $x_\pm = c \pm s_x L$, $y_\mathrm{top} = s_y L$ ($L$ = `BoxHalfLength`).
  * - 7-14 `D3vLower`, `D3vUpper`, `D3tLower`, `D3tUpper`, `D0tLower`,
- *   `D0tUpper`, `D0uLower`, `D0uUpper`: the strips as in `HalfDisk`, split at
- *   $y_\mathrm{top}$.
+ *   `D0tUpper`, `D0uLower`, `D0uUpper`: the strips
+ *   $[x_\mathrm{in}, x_v]$ (D3v), $[x_v, x_-]$ (D3t), $[x_+, x_u]$ (D0t) and
+ *   $[x_u, x_\mathrm{out}]$ (D0u), with $[x_\mathrm{in}, x_v]$ =
+ *   `InnerStripBounds` and $[x_u, x_\mathrm{out}]$ = `OuterStripBounds`.
+ *   Every strip is split into $[0, y_\mathrm{top}]$ (Lower) and
+ *   $[y_\mathrm{top}, y_\mathrm{max}]$ (Upper), $y_\mathrm{max}$ =
+ *   `UpperBound`.
  *
  * Polar rings: if `PolarRadius` is a list \f$[\rho_1, \dots, \rho_K = R]\f$
  * with \f$K > 1\f$, the polar layer is made of \f$K\f$ rings with the same
@@ -121,8 +125,8 @@ class HalfDiskPolar : public DomainCreator<2> {
     static constexpr Options::String help = {
         "Outer radius R of the polar sectors (comoving coordinates), or an "
         "increasing list of ring radii [rho_1, ..., rho_K = R]. The polar "
-        "sectors cover rho in [0, R]; the box layer covers R to the box. With a "
-        "list, the polar layer is made of K rings of blocks, ring i covering "
+        "sectors cover rho in [0, R]; the box layer covers R to the box. With "
+        "a list, the polar layer is made of K rings of blocks, ring i covering "
         "[rho_i, rho_(i+1)] (rho_0 = 0), so that every ring can have its own "
         "resolution and AMR settings."};
   };
