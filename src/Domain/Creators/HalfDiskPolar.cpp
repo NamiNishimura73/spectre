@@ -52,8 +52,7 @@ HalfDiskPolar::HalfDiskPolar(
     std::unique_ptr<domain::BoundaryConditions::BoundaryCondition>
         outer_boundary_condition,
     const Options::Context& context)
-    : polar_radius_(polar_radius),
-      box_half_length_(box_half_length),
+    : box_half_length_(box_half_length),
       center_(center),
       scale_(scale),
       inner_strip_bounds_(inner_strip_bounds),
@@ -62,12 +61,26 @@ HalfDiskPolar::HalfDiskPolar(
       middle_sector_angular_distribution_(middle_sector_angular_distribution),
       equator_boundary_condition_(std::move(equator_boundary_condition)),
       outer_boundary_condition_(std::move(outer_boundary_condition)) {
-  if (polar_radius_ <= 0.) {
+  if (std::holds_alternative<double>(polar_radius)) {
+    polar_radii_ = {std::get<double>(polar_radius)};
+  } else {
+    polar_radii_ = std::get<std::vector<double>>(polar_radius);
+  }
+  if (polar_radii_.empty()) {
+    PARSE_ERROR(context, "PolarRadius needs at least one radius.");
+  }
+  if (polar_radii_.front() <= 0.) {
     PARSE_ERROR(context, "PolarRadius must be positive.");
   }
+  for (size_t i = 1; i < polar_radii_.size(); ++i) {
+    if (polar_radii_[i] <= polar_radii_[i - 1]) {
+      PARSE_ERROR(context, "The ring radii in PolarRadius must be increasing.");
+    }
+  }
+  number_of_blocks_ = 15 + 3 * (polar_radii_.size() - 1);
   // The circle must lie strictly inside the box (it would touch the box at
   // the equator and at the top midpoint if PolarRadius == BoxHalfLength)
-  if (box_half_length_ <= polar_radius_) {
+  if (box_half_length_ <= polar_radii_.back()) {
     PARSE_ERROR(context, "BoxHalfLength must be larger than PolarRadius.");
   }
   if (scale_[0] <= 0. or scale_[1] <= 0.) {
@@ -116,6 +129,28 @@ HalfDiskPolar::HalfDiskPolar(
     block_groups_["PolarLayer"].insert(block_names_[i]);
     block_groups_["BoxLayer"].insert(block_names_[i + 3]);
   }
+  // Polar rings: with more than one ring, ring 0 (blocks 0-2, reaching the
+  // center) is renamed PolarRing0UpperX etc., and ring i >= 1 is appended as
+  // blocks 15 + 3 (i - 1) + {0, 1, 2}. Every ring is a group PolarRing<i>, and
+  // PolarLayer holds all of them.
+  if (polar_radii_.size() > 1) {
+    const std::array<std::string, 3> sector_names{
+        {"UpperX", "UpperY", "LowerX"}};
+    for (size_t ring = 0; ring < polar_radii_.size(); ++ring) {
+      const std::string group = "PolarRing" + std::to_string(ring);
+      for (size_t s = 0; s < 3; ++s) {
+        const std::string name = group + gsl::at(sector_names, s);
+        if (ring == 0) {
+          block_groups_["PolarLayer"].erase(block_names_[s]);
+          block_names_[s] = name;
+        } else {
+          block_names_.push_back(name);
+        }
+        block_groups_["PolarLayer"].insert(name);
+        block_groups_[group].insert(name);
+      }
+    }
+  }
   // Strips: groups D3v, D3t, D0t, D0u, each {<group>Lower, <group>Upper}.
   // D1Box (block 6) is a single block, addressed by its name.
   for (const auto& [group, first_block] :
@@ -158,7 +193,10 @@ Domain<2> HalfDiskPolar::create_domain() const {
   // 12-13: top of the box column, (x_+,y_max), (x_-,y_max);
   // 14-16 at x_in, 17-19 at x_v, 20-22 at x_u, 23-25 at x_out,
   //   each at y = 0, y_top, y_max.
-  const std::vector<std::array<size_t, 4>> corners{
+  // 26 + 4 j + {0, 1, 2, 3}: with several polar rings, on the circle of the
+  //   outer radius of ring j < K - 1 at 0, 45, 135, 180 degrees (the outer
+  //   radius of the last ring is R, vertices 4-7).
+  std::vector<std::array<size_t, 4>> corners{
       {{0, 4, 1, 5}},      // PolarUpperX: phi in [0, 45]
       {{1, 5, 2, 6}},      // PolarUpperY: phi in [45, 135]
       {{2, 6, 3, 7}},      // PolarLowerX: phi in [135, 180]
@@ -175,6 +213,23 @@ Domain<2> HalfDiskPolar::create_domain() const {
       {{20, 23, 21, 24}},  // D0uLower
       {{21, 24, 22, 25}}   // D0uUpper
   };
+  const size_t num_rings = polar_radii_.size();
+  const auto circle_vertex = [&num_rings](const size_t ring,
+                                          const size_t ray) -> size_t {
+    return ring + 1 == num_rings ? 4 + ray : 26 + 4 * ring + ray;
+  };
+  // Ring 0 (blocks 0-2): from the center to its outer radius
+  for (size_t s = 0; s < 3; ++s) {
+    corners[s] = {{s, circle_vertex(0, s), s + 1, circle_vertex(0, s + 1)}};
+  }
+  // Rings 1, ..., K - 1 (blocks 15, ...): between two circles
+  for (size_t ring = 1; ring < num_rings; ++ring) {
+    for (size_t s = 0; s < 3; ++s) {
+      corners.push_back({{circle_vertex(ring - 1, s), circle_vertex(ring, s),
+                          circle_vertex(ring - 1, s + 1),
+                          circle_vertex(ring, s + 1)}});
+    }
+  }
 
   // Comoving (X, Y) -> inertial (x, y) = (center + s_x X, s_y Y)
   const Affine2D to_inertial{Affine{-1., 1., center_ - scale_[0],
@@ -184,7 +239,7 @@ Domain<2> HalfDiskPolar::create_domain() const {
   std::vector<std::unique_ptr<
       domain::CoordinateMapBase<Frame::BlockLogical, Frame::Inertial, 2>>>
       coord_maps{};
-  coord_maps.reserve(number_of_blocks);
+  coord_maps.reserve(number_of_blocks_);
 
   // Angular split shared by the polar sectors and the box layer
   const std::array<double, 4> phis{{0., 0.25 * M_PI, 0.75 * M_PI, M_PI}};
@@ -202,7 +257,7 @@ Domain<2> HalfDiskPolar::create_domain() const {
   for (size_t i = 0; i < 3; ++i) {
     coord_maps.emplace_back(
         make_coordinate_map_base<Frame::BlockLogical, Frame::Inertial>(
-            PolarSector{0., polar_radius_, gsl::at(phis, i),
+            PolarSector{0., polar_radii_.front(), gsl::at(phis, i),
                         gsl::at(phis, i + 1), {{center_, 0.}}, scale_,
                         gsl::at(angular_distributions, i)}));
   }
@@ -213,7 +268,7 @@ Domain<2> HalfDiskPolar::create_domain() const {
   // bottom/top = rays from the arc points to the box points (or the equator).
   // So xi points outward and eta counterclockwise, as in the polar sectors
   // (right-handed; with the arc as bottom edge the frame is left-handed).
-  const double r = polar_radius_;
+  const double r = polar_radii_.back();
   const double l = box_half_length_;
   const std::array<double, 2> origin{{0., 0.}};
   const auto make_arc = [&origin, &r, &phis,
@@ -279,6 +334,19 @@ Domain<2> HalfDiskPolar::create_domain() const {
     add_rectangle(x_lo, x_hi, y_top, upper_bound_);
   }
 
+  // Polar rings 1, ..., K - 1 (blocks 15, ...), with the same angular split
+  // and angular maps as ring 0, so neighboring rings share their arcs
+  for (size_t ring = 1; ring < num_rings; ++ring) {
+    for (size_t i = 0; i < 3; ++i) {
+      coord_maps.emplace_back(
+          make_coordinate_map_base<Frame::BlockLogical, Frame::Inertial>(
+              PolarSector{polar_radii_[ring - 1], polar_radii_[ring],
+                          gsl::at(phis, i), gsl::at(phis, i + 1),
+                          {{center_, 0.}}, scale_,
+                          gsl::at(angular_distributions, i)}));
+    }
+  }
+
   return Domain<2>{std::move(coord_maps), corners,      {}, {},
                    block_names_,          block_groups_};
 }
@@ -291,7 +359,7 @@ HalfDiskPolar::external_boundary_conditions() const {
   }
   std::vector<DirectionMap<
       2, std::unique_ptr<domain::BoundaryConditions::BoundaryCondition>>>
-      boundary_conditions{number_of_blocks};
+      boundary_conditions{number_of_blocks_};
   const auto set = [&boundary_conditions](
                        const size_t block_id, const Direction<2>& direction,
                        const domain::BoundaryConditions::BoundaryCondition&
@@ -307,6 +375,12 @@ HalfDiskPolar::external_boundary_conditions() const {
   set(5, Direction<2>::upper_eta(), equator);  // BoxLowerX, (-R,0)-(-L,0)
   for (const size_t block_id : {7_st, 9_st, 11_st, 13_st}) {
     set(block_id, Direction<2>::lower_eta(), equator);  // lower strips
+  }
+  // Polar rings 1, ..., K - 1 (blocks 15, ...): UpperX at phi = 0, LowerX at
+  // phi = pi
+  for (size_t ring = 1; ring < polar_radii_.size(); ++ring) {
+    set(15 + 3 * (ring - 1), Direction<2>::lower_eta(), equator);
+    set(15 + 3 * (ring - 1) + 2, Direction<2>::upper_eta(), equator);
   }
   // Collapsed faces of the polar sectors at the center
   for (const size_t block_id : {0_st, 1_st, 2_st}) {
